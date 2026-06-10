@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dciapp-perftest-proc-b
+  namespace: dci
+  labels:
+    app.kubernetes.io/name: dciapp-perftest-proc-b
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  selector:
+    matchLabels:
+      app: computation
+      app.kubernetes.io/name: dciapp-perftest-proc-b
+  template:
+    metadata:
+      annotations:
+        k8s.v1.cni.cncf.io/networks: demo-network1
+      labels:
+        app: computation
+        app.kubernetes.io/name: dciapp-perftest-proc-b
+    spec:
+      containers:
+      - name: demo-app
+        image: localhost/demo-app:st-dciapp-mgmt
+        imagePullPolicy: Never
+        command: ["python3", "server.py"]
+        securityContext:
+          capabilities:
+            add: ["NET_RAW", "IPC_LOCK"]
+        ports:
+        - containerPort: 5000
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 3
+        volumeMounts:
+        - name: pod-volume-config
+          mountPath: /tmp/app-conn-control-info-manager-dci
+        resources:
+          claims:
+          - name: mig-device
+            request: mig-1g-10gb
+          requests:
+            nvidia.com/sriov_rdma_15b3: 1
+            rdma/rdma_shared_device_15b3: 1
+          limits:
+            nvidia.com/sriov_rdma_15b3: 1
+            rdma/rdma_shared_device_15b3: 1
+      volumes:
+      - name: pod-volume-config
+        emptyDir: {}
+      resourceClaims:
+      - name: mig-device
+        resourceClaimTemplateName: mig-devices
+      nodeSelector:
+        kubernetes.io/hostname: 375239da-513b-42d6-8a17-c8250e100080.maas

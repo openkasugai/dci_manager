@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: EventSource
+metadata:
+  name: dci-app-state-webhook
+  namespace: argo-events
+spec:
+  template:
+    container: 
+      env:
+        - name: LOG_LEVEL
+          namespace: debug
+  service:
+    ports:
+      - port: 12000
+        targetPort: 12000
+  webhook:
+    computation:
+      endpoint: /computation
+      method: POST
+      port: "12000"
+    connection:
+      endpoint: /connection
+      method: POST
+      port: "12000"

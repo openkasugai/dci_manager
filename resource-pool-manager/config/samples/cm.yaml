@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: resource-pool-manager-config
+  namespace: default
+data:
+  config.yaml: |
+    db:
+      host: 127.0.0.1
+      port: 5432
+      dbname: app
+      username: postgres
+      secretRef:
+        name: database-cluster-app
+        namespace: database
+    infrastructures:
+      - name: phy1
+        maas:
+          host: svc-maas
+          port: 50051
+        nw:
+          host: svc-nw
+          port: 50051
+        cdi:
+          host: svc-cdi
+          port: 50051
+      - name: phy2
+        maas:
+          host: svc-maas
+          port: 50051
+        nw:
+          host: svc-nw
+          port: 50051
+        cdi:
+          host: svc-cdi
+          port: 50051
+    default:
+      location: dc1
+      os:  
+        distribution: rhel
+        version: "9.5"
+      cdiGrpName: group0

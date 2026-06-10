@@ -1,0 +1,40 @@
+apiVersion: example.com/v1
+kind: DCIAppConnection
+metadata:
+  name: dciappconn-perftest01
+  namespace: dci 
+spec:
+  connections:
+  - from:
+      deploymentRef:
+        name: dciapp-perftest-conn-x
+        namespace: dci
+    to:
+      deploymentRef:
+        name: dciapp-perftest-proc-a
+        namespace: dci
+    rdmaEnabled: true
+  - from:
+      deploymentRef:
+        name: dciapp-perftest-conn-x
+        namespace: dci
+    to:
+      deploymentRef:
+        name: dciapp-perftest-proc-b
+        namespace: dci
+    rdmaEnabled: true
+  inputEndpoint:
+    internal:
+      deploymentRef:
+        name: dciapp-perftest-conn-x
+        namespace: dci
+    externalSubsets:
+    - rtsp://208.127.121.244:8554
+    - rtsp://208.127.121.245:8554
+  outputEndpoint:
+    internal:
+      deploymentRef:
+        name: dciapp-perftest-conn-x
+        namespace: dci
+    externalSubsets:
+    - https://abc.defg.hijk.com/hoge

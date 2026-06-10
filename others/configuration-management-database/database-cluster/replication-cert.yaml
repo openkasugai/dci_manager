@@ -1,0 +1,15 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cnpg-replication
+  namespace: database
+spec:
+  secretName: cnpg-replication-tls
+  issuerRef:
+    name: cnpg-ca
+    kind: Issuer
+  commonName: streaming_replica
+  usages:
+    - client auth
+    - digital signature
+    - key encipherment

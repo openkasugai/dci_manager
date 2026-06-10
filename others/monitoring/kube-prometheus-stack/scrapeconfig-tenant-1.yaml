@@ -1,0 +1,26 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: federate-tenant-1
+  namespace: prometheus
+  labels:
+    release: prometheus 
+spec:
+  jobName: federate-tenant-1
+  scheme: HTTPS
+  metricsPath: /federate
+  scrapeInterval: 30s
+  scrapeTimeout: 20s
+  honorLabels: true
+  params:
+    match[]:
+      - '{job=".+"}'
+      - '{__name__=~".+"}'
+  staticConfigs:
+    - targets:
+      - prometheus.tenant-1.local:8443
+  tlsConfig:
+    insecureSkipVerify: true
+  relabelings:
+    - targetLabel: tenant
+      replacement: tenant-1

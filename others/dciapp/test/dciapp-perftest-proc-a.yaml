@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dciapp-perftest-proc-a
+  namespace: dci
+  labels:
+    app.kubernetes.io/name: dciapp-perftest-proc-a
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  selector:
+    matchLabels:
+      app: computation
+      app.kubernetes.io/name: dciapp-perftest-proc-a
+  template:
+    metadata:
+      annotations:
+        k8s.v1.cni.cncf.io/networks: demo-network1
+      labels:
+        app: computation
+        app.kubernetes.io/name: dciapp-perftest-proc-a
+    spec:
+      containers:
+      - name: demo-app
+        image: localhost/demo-app:st-dciapp-mgmt
+        imagePullPolicy: Never
+        command: ["python3", "server.py"]
+        securityContext:
+          capabilities:
+            add: ["NET_RAW", "IPC_LOCK"]
+        ports:
+        - containerPort: 5000
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 3
+        volumeMounts:
+        - name: pod-volume-config
+          mountPath: /tmp/app-conn-control-info-manager-dci
+        resources:
+          claims:
+          - name: mig-device
+            request: mig-1g-10gb
+          requests:
+            nvidia.com/sriov_rdma_15b3: 1
+            rdma/rdma_shared_device_15b3: 1
+          limits:
+            nvidia.com/sriov_rdma_15b3: 1
+            rdma/rdma_shared_device_15b3: 1
+      initContainers:
+      - name: vector
+        image: timberio/vector:0.46.0-debian
+        ports:
+        - containerPort: 9588
+          protocol: TCP
+        env:
+        - name: VECTOR_CONFIG
+          value: /etc/vector/vector.toml
+        - name: POD_UID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.uid
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: POD_APP_LABEL
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['app']
+        - name: VECTOR_LOG
+          value: "debug"
+        volumeMounts:
+        - name: vector-sidecar-config
+          mountPath: /etc/vector
+        restartPolicy: Always
+      volumes:
+      - name: pod-volume-config
+        emptyDir: {}
+      - name: vector-sidecar-config
+        configMap:
+          name: vector-sidecar-config
+      resourceClaims:
+      - name: mig-device
+        resourceClaimTemplateName: mig-devices
+      nodeSelector:
+        kubernetes.io/hostname: 375239da-513b-42d6-8a17-c8250e100080.maas

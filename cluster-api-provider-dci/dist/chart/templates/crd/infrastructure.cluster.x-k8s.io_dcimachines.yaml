@@ -1,0 +1,326 @@
+{{- if .Values.crd.enable }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+  annotations:
+    {{- if .Values.crd.keep }}
+    "helm.sh/resource-policy": keep
+    {{- end }}
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: dcimachines.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    kind: DCIMachine
+    listKind: DCIMachineList
+    plural: dcimachines
+    singular: dcimachine
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.providerID
+      name: ProviderID
+      type: string
+    - jsonPath: .status.initialization.provisioned
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: DCIMachine is the Schema for the dcimachines API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: DCIMachineSpec defines the desired state of DCIMachine.
+            properties:
+              location:
+                maxLength: 32
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: '`location` may not be modified after creation.'
+                  rule: self == oldSelf
+              providerID:
+                type: string
+              serverSpec:
+                description: ServerSpec defines the specification of the server.
+                properties:
+                  gpu:
+                    description: Requested GPU information.
+                    properties:
+                      assignments:
+                        description: Assignments is the list of GPU assignments.
+                        items:
+                          properties:
+                            uuid:
+                              description: UUID is the UUID of GPU.
+                              type: string
+                          required:
+                          - uuid
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - uuid
+                        x-kubernetes-list-type: map
+                      model:
+                        description: Model is the model name of GPU.(e.g, A100, H100,...)
+                        type: string
+                      num:
+                        description: Num is the number of GPUs.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    required:
+                    - model
+                    - num
+                    type: object
+                    x-kubernetes-validations:
+                    - message: serverSpec.gpu.model field is immutable
+                      rule: self.model == oldSelf.model
+                  minCPU:
+                    description: Requested minimum CPU core num.
+                    format: int32
+                    maximum: 99999
+                    minimum: 1
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: serverSpec.minCPU field is immutable
+                      rule: self == oldSelf
+                  minMemory:
+                    description: Requested minimum memory size (in MB).
+                    format: int32
+                    maximum: 99999999
+                    minimum: 1
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: serverSpec.minMemory field is immutable
+                      rule: self == oldSelf
+                  minStorage:
+                    description: Requested minimum storage size (in GB).
+                    format: int32
+                    maximum: 960
+                    minimum: 1
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: serverSpec.minStorage field is immutable
+                      rule: self == oldSelf
+                  nic:
+                    description: Requested NIC information.
+                    properties:
+                      model:
+                        description: Model is the model name of NIC.(e.g, MT2892,...)
+                        type: string
+                      num:
+                        description: Num is the number of NICs.
+                        format: int32
+                        maximum: 1
+                        minimum: 1
+                        type: integer
+                    required:
+                    - model
+                    - num
+                    type: object
+                    x-kubernetes-validations:
+                    - message: serverSpec.nic field is immutable
+                      rule: self == oldSelf
+                  os:
+                    description: Requested OS type.
+                    properties:
+                      distribution:
+                        description: Distribution is the name of OS distribution.(e.g,
+                          rhel, ubuntu,...)
+                        type: string
+                      version:
+                        description: Version is the version of OS.(e.g, 9.5, 24.04,...)
+                        type: string
+                    required:
+                    - distribution
+                    - version
+                    type: object
+                    x-kubernetes-validations:
+                    - message: serverSpec.os field is immutable
+                      rule: self == oldSelf
+                  type:
+                    description: Requested server type.
+                    enum:
+                    - ComposedServer
+                    - COTSServer
+                    - VM
+                    - ComposedServerOrCOTSServer
+                    type: string
+                    x-kubernetes-validations:
+                    - message: serverSpec.type field is immutable
+                      rule: self == oldSelf
+                required:
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: minCPU must be specified and greater than 0 when serverSpec.type
+                    is 'VM'
+                  rule: self.type != 'VM' || self.minCPU > 0
+                - message: minMemory must be specified and greater than 0 when serverSpec.type
+                    is 'VM'
+                  rule: self.type != 'VM' || self.minMemory > 0
+                - message: minStorage must be specified and greater than 0 when serverSpec.type
+                    is 'VM'
+                  rule: self.type != 'VM' || self.minStorage > 0
+            required:
+            - serverSpec
+            type: object
+          status:
+            description: DCIMachineStatus defines the observed state of DCIMachine.
+            properties:
+              addresses:
+                items:
+                  description: MachineAddress contains information for the node's
+                    address.
+                  properties:
+                    address:
+                      description: address is the machine address.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    type:
+                      description: type is the machine address type, one of Hostname,
+                        ExternalIP, InternalIP, ExternalDNS or InternalDNS.
+                      enum:
+                      - Hostname
+                      - ExternalIP
+                      - InternalIP
+                      - ExternalDNS
+                      - InternalDNS
+                      type: string
+                  required:
+                  - address
+                  - type
+                  type: object
+                type: array
+              initialization:
+                description: DCIMachineInitializationStatus defines the initialization
+                  status of the DCIMachine.
+                properties:
+                  provisioned:
+                    description: Provisioned indicates whether the DCIMachine has
+                      been provisioned
+                    type: boolean
+                type: object
+              logicalServerRef:
+                description: LogicalServerRef references the LogicalServer resource
+                  associated with this DCIMachine
+                properties:
+                  apiVersion:
+                    description: API version of the referent.
+                    type: string
+                  fieldPath:
+                    description: |-
+                      If referring to a piece of an object instead of an entire object, this string
+                      should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                      For example, if the object reference is to a container within a pod, this would take on a value like:
+                      "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                      the event) or if no container name is specified "spec.containers[2]" (container with
+                      index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                      referencing a part of an object.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind of the referent.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                    type: string
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                    type: string
+                  resourceVersion:
+                    description: |-
+                      Specific resourceVersion to which this reference is made, if any.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                    type: string
+                  uid:
+                    description: |-
+                      UID of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              nwInterfaces:
+                items:
+                  description: NWInterface defines the network interface for DCIMachine
+                  properties:
+                    ipAddress:
+                      type: string
+                    macAddress:
+                      type: string
+                    name:
+                      type: string
+                    nwSwitchPortID:
+                      format: int32
+                      type: integer
+                    type:
+                      allOf:
+                      - enum:
+                        - Host
+                        - CNI
+                        - Manager
+                        - AppData
+                      - enum:
+                        - Host
+                        - Manager
+                        - CNI
+                        - AppData
+                      type: string
+                  required:
+                  - ipAddress
+                  - macAddress
+                  - name
+                  - nwSwitchPortID
+                  - type
+                  type: object
+                type: array
+              state:
+                default: ""
+                description: |-
+                  state of Provisioning DCIMachine : kind ""(Empty, default) ,"Creating"(create LogicalServer(CR)),
+                  "SettingProviderID" , "Provisioned"(Provisioned ProviderID for Node resource)
+                enum:
+                - ""
+                - Creating
+                - SettingProviderID
+                - Provisioned
+                type: string
+            required:
+            - state
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+{{- end -}}

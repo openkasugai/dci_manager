@@ -1,0 +1,34 @@
+{{- if .Values.webhook.enable }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: resource-pool-manager-validating-webhook-configuration
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    {{- if .Values.certmanager.enable }}
+    cert-manager.io/inject-ca-from: "{{ $.Release.Namespace }}/serving-cert"
+    {{- end }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+webhooks:
+  - name: vlogicalserver-v1.kb.io
+    clientConfig:
+      service:
+        name: resource-pool-manager-webhook-service
+        namespace: {{ .Release.Namespace }}
+        path: /validate-example-com-v1-logicalserver
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions:
+      - v1
+    rules:
+      - operations:
+          - CREATE
+          - UPDATE
+        apiGroups:
+          - example.com
+        apiVersions:
+          - v1
+        resources:
+          - logicalservers
+{{- end }}

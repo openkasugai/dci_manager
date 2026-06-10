@@ -1,0 +1,72 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: velero
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  clusterSelector:
+    matchLabels:
+      dciSystem: enabled
+  repoURL: https://vmware-tanzu.github.io/helm-charts
+  chartName: velero
+  releaseName: velero
+  version: 11.3.2
+  namespace: velero
+  options:
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    image:
+      repository: docker.io/velero/velero
+
+    kubectl:
+      image:
+        tag: 1.18.9
+
+    configuration:
+      backupStorageLocation:
+        - name: default
+          provider: aws
+          bucket: test-velero-bucket01
+          config:
+            region: minio
+            s3ForcePathStyle: "true"
+            s3Url: http://192.168.10.105:9000
+            serverSideEncryption: "aws:kms"
+            kmsKeyId: "minio-backend-default-key"
+    
+      uploaderType: kopia
+      snapshotsEnabled: false
+      volumeSnapshotLocation: [] 
+    
+    deployNodeAgent: true
+    
+    nodeAgent:
+      tolerations:
+        - key: "node-role.kubernetes.io/control-plane"
+          operator: "Exists"
+          effect: "NoSchedule"
+
+    credentials:
+      secretContents:
+        velero-credentials: |
+          [default]
+          aws_access_key_id = minio
+          aws_secret_access_key = ******
+    
+    initContainers:
+      - name: velero-plugin-for-aws
+        image: docker.io/velero/velero-plugin-for-aws:v1.13.1
+        imagePullPolicy: IfNotPresent
+        volumeMounts:
+          - mountPath: /target
+            name: plugins
+    
+    nodeSelector:
+      kubernetes.io/os: linux
+      node-role.kubernetes.io/control-plane: ""
+    
+    tolerations:
+      - key: "node-role.kubernetes.io/control-plane"
+        operator: "Exists"
+        effect: "NoSchedule"

@@ -1,0 +1,294 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: post-init-sql-configmap
+  namespace: database
+data:
+  create-tables.sql: |
+    CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+    CREATE TABLE IF NOT EXISTS t_physical (  
+    id integer GENERATED ALWAYS AS IDENTITY ,
+    name varchar ( 32 ) UNIQUE NOT NULL ,
+    description text   ,
+    PRIMARY KEY ( id )   
+    );        
+
+    CREATE TABLE IF NOT EXISTS t_location (  
+    id integer GENERATED ALWAYS AS IDENTITY  ,
+    physical_infra_id integer NOT NULL ,
+    location varchar ( 32 ) UNIQUE NOT NULL ,
+    description text   ,
+    PRIMARY KEY ( id )   ,
+    FOREIGN KEY ( physical_infra_id ) REFERENCES t_physical ( id )
+    );        
+
+    CREATE TABLE IF NOT EXISTS t_tenant (  
+    cluster_name varchar ( 317 )   ,
+    mgr_cidr cidr ,
+    mgr_address_start inet   ,
+    mgr_address_end inet   ,
+    mgr_vlan_id integer  ,
+    host_cidr cidr  ,
+    host_address_start inet   ,
+    host_address_end inet   ,
+    host_vlan_id integer  ,
+    cni_cidr cidr  ,
+    cni_address_start inet   ,
+    cni_address_end inet   ,
+    cni_vlan_id integer  ,
+    apldata_cidr cidr  ,
+    apldata_address_start inet   ,
+    apldata_address_end inet   ,
+    apldata_vlan_id integer  ,
+    PRIMARY KEY ( cluster_name )   
+    );        
+
+    CREATE TABLE IF NOT EXISTS t_maas (  
+    id integer GENERATED ALWAYS AS IDENTITY  ,
+    physical_infra_id integer UNIQUE NOT NULL ,
+    access_url varchar ( 512 ) NOT NULL ,
+    api_key varchar ( 128 ) NOT NULL ,
+    status integer NOT NULL ,
+    product_info jsonb NOT NULL ,
+    extra_parameters jsonb   ,
+    PRIMARY KEY ( id )   ,
+    FOREIGN KEY ( physical_infra_id ) REFERENCES t_physical ( id )
+    );
+
+    CREATE TABLE IF NOT EXISTS t_nw_switch (    
+    nw_switch_id uuid  DEFAULT uuid_generate_v4()  ,  
+    nw_switch_name varchar ( 32 ) NOT NULL ,  
+    location varchar ( 32 ) NOT NULL ,  
+    nw_ip_address inet NOT NULL ,  
+    nw_user varchar ( 32 ) NOT NULL ,  
+    status integer NOT NULL ,
+    product_info jsonb NOT NULL ,
+    extra_parameters jsonb ,
+    PRIMARY KEY ( nw_switch_id )   ,  
+    FOREIGN KEY ( location ) REFERENCES t_location ( location )
+    );          
+
+    CREATE TABLE IF NOT EXISTS t_nw_port (     
+    id integer GENERATED ALWAYS AS IDENTITY  ,   
+    nw_switch_id uuid NOT NULL ,   
+    interface_name varchar ( 64 )    NOT NULL ,   
+    PRIMARY KEY ( id )   ,   
+    FOREIGN KEY ( nw_switch_id ) REFERENCES t_nw_switch ( nw_switch_id ) ,
+    UNIQUE  ( nw_switch_id , interface_name ) 
+    );           
+
+    CREATE TABLE IF NOT EXISTS t_cdi (  
+    cdi_id uuid DEFAULT uuid_generate_v4()    ,
+    cdi_name varchar ( 10 ) NOT NULL ,
+    location varchar ( 32 ) NOT NULL ,  
+    remote_host varchar ( 128 ) NOT NULL ,
+    remote_user varchar ( 32 ) NOT NULL ,
+    group_name varchar ( 32 ) NOT NULL ,
+    status integer NOT NULL ,
+    product_info jsonb NOT NULL ,
+    extra_parameters jsonb ,
+    PRIMARY KEY ( cdi_id )   ,
+    FOREIGN KEY ( location ) REFERENCES t_location ( location )
+    );        
+
+    CREATE TABLE IF NOT EXISTS t_cdi_box (
+    id integer GENERATED ALWAYS AS IDENTITY ,
+    cdi_id uuid NOT NULL ,
+    ip_address inet ,
+    status integer NOT NULL ,
+    PRIMARY KEY ( id ) ,
+    FOREIGN KEY ( cdi_id ) REFERENCES t_cdi ( cdi_id )
+    );
+
+    CREATE TABLE IF NOT EXISTS t_cdi_nic (     
+    res_uuid uuid      ,   
+    res_name varchar ( 36 ) NOT NULL ,
+    apldata_mac_address macaddr NOT NULL ,   
+    apldata_nw_port_id integer    NOT NULL ,   
+    cdi_id uuid    NOT NULL      ,   
+    box_id integer NOT NULL ,
+    status integer NOT NULL ,
+    PRIMARY KEY ( res_uuid )   ,   
+    FOREIGN KEY ( apldata_nw_port_id ) REFERENCES t_nw_port ( id ) ,
+    FOREIGN KEY ( cdi_id ) REFERENCES t_cdi ( cdi_id ) ,
+    FOREIGN KEY ( box_id ) REFERENCES t_cdi_box ( id )
+    );           
+
+    CREATE TABLE IF NOT EXISTS t_cdi_gpu (
+    res_uuid uuid ,
+    res_name varchar ( 36 ) NOT NULL ,
+    cdi_id uuid NOT NULL ,
+    box_id integer NOT NULL ,
+    uuid varchar ( 64 ) UNIQUE NOT NULL ,
+    status integer NOT NULL ,
+    PRIMARY KEY ( res_uuid ) ,
+    FOREIGN KEY ( cdi_id ) REFERENCES t_cdi ( cdi_id ) ,
+    FOREIGN KEY ( box_id ) REFERENCES t_cdi_box ( id )
+    );
+
+    CREATE TABLE IF NOT EXISTS t_cdi_ssd (
+    res_uuid uuid ,
+    res_name varchar ( 36 ) NOT NULL ,
+    cdi_id uuid NOT NULL ,
+    box_id integer NOT NULL ,
+    storage_gb integer NOT NULL ,
+    status integer NOT NULL ,
+    PRIMARY KEY ( res_uuid ) ,
+    FOREIGN KEY ( cdi_id ) REFERENCES t_cdi ( cdi_id ) ,
+    FOREIGN KEY ( box_id ) REFERENCES t_cdi_box ( id )
+    );
+              
+    CREATE TABLE IF NOT EXISTS t_cdi_compute_pool (     
+    server_id  uuid DEFAULT uuid_generate_v4()    ,   
+    host_name varchar ( 64 ) UNIQUE NOT NULL ,
+    ipmi_address inet NOT NULL ,   
+    ipmi_user varchar ( 64 ) NOT NULL ,   
+    ipmi_password varchar ( 64 ) NOT NULL ,   
+    mgr_mac_address macaddr NOT NULL ,   
+    host_mac_address macaddr NOT NULL ,   
+    cni_mac_address macaddr NOT NULL ,   
+    apldata_mac_address macaddr   ,   
+    host_nw_port_id integer    NOT NULL ,   
+    cni_nw_port_id integer    NOT NULL ,   
+    apldata_nw_port_id integer      ,   
+    apldata_nic_model varchar ( 64 )   ,
+    cpu_cores integer NOT NULL ,
+    memory_mb integer NOT NULL ,
+    cdi_id uuid NOT NULL ,
+    res_name varchar ( 36 ) NOT NULL ,   
+    status integer NOT NULL ,
+    product_info jsonb NOT NULL ,
+    extra_parameters jsonb ,
+    PRIMARY KEY ( server_id  )   ,   
+    FOREIGN KEY ( host_nw_port_id ) REFERENCES t_nw_port ( id ) ,
+    FOREIGN KEY ( cni_nw_port_id ) REFERENCES t_nw_port ( id ) ,
+    FOREIGN KEY ( apldata_nw_port_id ) REFERENCES t_nw_port ( id ) ,
+    FOREIGN KEY ( cdi_id ) REFERENCES t_cdi ( cdi_id ) 
+    );           
+
+    CREATE TABLE IF NOT EXISTS t_cots_server_pool (     
+    server_id  uuid DEFAULT uuid_generate_v4()    ,   
+    location varchar ( 32 ) NOT NULL ,   
+    host_name varchar ( 64 ) UNIQUE NOT NULL ,
+    ipmi_address inet NOT NULL ,   
+    ipmi_user varchar ( 64 ) NOT NULL ,   
+    ipmi_password varchar ( 64 ) NOT NULL ,   
+    server_role integer    NOT NULL ,  
+    deployment_type integer    NOT NULL ,
+    mgr_mac_address macaddr NOT NULL ,   
+    host_mac_address macaddr NOT NULL ,   
+    cni_mac_address macaddr NOT NULL ,   
+    apldata_mac_address macaddr   ,   
+    host_nw_port_id integer    NOT NULL ,   
+    cni_nw_port_id integer    NOT NULL ,   
+    apldata_nw_port_id integer      ,   
+    apldata_nic_model varchar ( 64 )   ,
+    cpu_cores integer NOT NULL ,
+    memory_mb integer NOT NULL ,
+    storage_gb integer NOT NULL ,
+    status integer NOT NULL ,
+    product_info jsonb NOT NULL ,
+    extra_parameters jsonb ,
+    PRIMARY KEY ( server_id  )   ,   
+    FOREIGN KEY ( location ) REFERENCES t_location ( location ) ,
+    FOREIGN KEY ( host_nw_port_id ) REFERENCES t_nw_port ( id ) ,
+    FOREIGN KEY ( cni_nw_port_id ) REFERENCES t_nw_port ( id ) ,
+    FOREIGN KEY ( apldata_nw_port_id ) REFERENCES t_nw_port ( id ) 
+    );           
+
+    CREATE TABLE IF NOT EXISTS t_cots_server_gpu (
+    id integer GENERATED ALWAYS AS IDENTITY ,
+    server_id uuid NOT NULL ,
+    uuid varchar ( 64 ) UNIQUE NOT NULL ,
+    model varchar ( 64 ) NOT NULL ,
+    status integer NOT NULL ,
+    PRIMARY KEY ( id ) ,
+    FOREIGN KEY ( server_id ) REFERENCES t_cots_server_pool ( server_id )
+    );
+
+    CREATE TABLE IF NOT EXISTS t_os_info (  
+    id integer GENERATED ALWAYS AS IDENTITY  ,
+    os_distribution varchar ( 64 ) NOT NULL ,
+    os_version varchar ( 32 ) NOT NULL ,
+    login_user varchar ( 32 ) NOT NULL ,
+    PRIMARY KEY ( id )   
+    );        
+
+    CREATE TABLE IF NOT EXISTS t_logical_server (     
+    id integer GENERATED ALWAYS AS IDENTITY  ,   
+    cots_server_id uuid      ,   
+    cdi_compute_server_id uuid      ,   
+    system_id varchar ( 8 ) ,   
+    cdi_machine_name varchar ( 36 )   ,   
+    server_type integer   NOT NULL ,   
+    server_role integer NOT NULL ,
+    deployment_type integer    NOT NULL ,
+    cluster_name varchar ( 317 )  ,   
+    server_name varchar ( 317 ) NOT NULL ,   
+    logical_server_uid uuid NOT NULL ,
+    status integer    NOT NULL ,   
+    mgr_ip_address inet   ,   
+    mgr_interface_name varchar ( 32 )   ,   
+    host_ip_address inet   ,   
+    host_interface_name varchar ( 32 )   ,   
+    cni_ip_address inet   ,   
+    cni_interface_name varchar ( 32 )   ,   
+    apldata_ip_address inet   ,   
+    apldata_interface_name varchar ( 32 )   ,   
+    apldata_nic_res_uuid uuid    ,   
+    os_id integer      ,   
+    p2p_enabled boolean DEFAULT FALSE NOT NULL ,
+    created_at timestamp with time zone DEFAULT (NOW() AT TIME ZONE 'UTC')  NOT NULL ,   
+    updated_at timestamp with time zone DEFAULT (NOW() AT TIME ZONE 'UTC')  NOT NULL ,   
+    PRIMARY KEY ( id )   ,   
+    FOREIGN KEY ( cluster_name ) REFERENCES t_tenant ( cluster_name ) ,
+    FOREIGN KEY ( cots_server_id ) REFERENCES t_cots_server_pool ( server_id ) ,
+    FOREIGN KEY ( cdi_compute_server_id ) REFERENCES t_cdi_compute_pool ( server_id ) ,
+    FOREIGN KEY ( os_id ) REFERENCES t_os_info ( id ) ,
+    FOREIGN KEY ( apldata_nic_res_uuid ) REFERENCES t_cdi_nic ( res_uuid ) 
+    );           
+
+    CREATE OR REPLACE FUNCTION update_updated_at()
+    RETURNS TRIGGER AS $$
+    BEGIN
+        NEW.updated_at = (NOW() AT TIME ZONE 'UTC');
+        RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+
+    CREATE TRIGGER update_t_logical_server_updated_at
+    BEFORE UPDATE ON t_logical_server
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at();
+
+    CREATE TABLE IF NOT EXISTS t_vlan (     
+    id integer GENERATED ALWAYS AS IDENTITY  ,   
+    nw_port_id integer    NOT NULL ,   
+    vlan_id integer    NOT NULL ,   
+    cluster_name varchar ( 317 ) NOT NULL ,   
+    nw_type integer  NOT NULL ,   
+    PRIMARY KEY ( id )   ,   
+    FOREIGN KEY ( nw_port_id ) REFERENCES t_nw_port ( id ) ,
+    FOREIGN KEY ( cluster_name ) REFERENCES t_tenant ( cluster_name )     
+    );           
+              
+    CREATE INDEX IF NOT EXISTS idx_t_location_physical_infra_id ON t_location (physical_infra_id);
+    CREATE INDEX IF NOT EXISTS idx_t_maas_physical_infra_id ON t_maas (physical_infra_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cots_server_pool_location ON t_cots_server_pool (location);
+    CREATE INDEX IF NOT EXISTS idx_t_cots_server_gpu_server_id ON t_cots_server_gpu (server_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_compute_pool_cdi_id ON t_cdi_compute_pool (cdi_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_location ON t_cdi (location);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_box_cdi_id ON t_cdi_box (cdi_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_nic_cdi_id ON t_cdi_nic (cdi_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_nic_box_id ON t_cdi_nic (box_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_gpu_cdi_id ON t_cdi_gpu (cdi_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_gpu_box_id ON t_cdi_gpu (box_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_ssd_cdi_id ON t_cdi_ssd (cdi_id);
+    CREATE INDEX IF NOT EXISTS idx_t_cdi_ssd_box_id ON t_cdi_ssd (box_id);
+    CREATE INDEX IF NOT EXISTS idx_t_logical_server_cots_server_id ON t_logical_server (cots_server_id);
+    CREATE INDEX IF NOT EXISTS idx_t_logical_server_cdi_compute_server_id ON t_logical_server (cdi_compute_server_id);
+    CREATE INDEX IF NOT EXISTS idx_t_logical_server_cluster_name ON t_logical_server (cluster_name);
+    CREATE INDEX IF NOT EXISTS idx_t_nw_switch_location ON t_nw_switch (location);
+    CREATE INDEX IF NOT EXISTS idx_t_vlan_nw_port_id ON t_vlan (nw_port_id);
+    CREATE INDEX IF NOT EXISTS idx_t_os_info_os_distribution_os_version ON t_os_info (os_distribution, os_version);

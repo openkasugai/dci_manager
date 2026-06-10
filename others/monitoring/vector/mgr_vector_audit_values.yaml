@@ -1,0 +1,98 @@
+role: "Agent"
+image:
+  repository: "docker.io/timberio/vector"
+  tag: "0.52.0-debian"
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+        - matchExpressions:
+            - key: node-role.kubernetes.io/master
+              operator: Exists
+tolerations:
+  - key: "node-role.kubernetes.io/control-plane"
+    operator: "Exists"
+    effect: "NoSchedule"
+  - key: "node-role.kubernetes.io/master"
+    operator: "Exists"
+    effect: "NoSchedule"
+customConfig:
+  data_dir: /vector-data-dir
+  api:
+    enabled: true
+    address: 127.0.0.1:8686
+    playground: false
+  sources:
+    kubernetes_audit:
+      type: file
+      include:
+        - /var/log/kubernetes/audit/audit.log
+      read_from: beginning
+    maas_audit:
+      type: "file"
+      include:
+        - /var/log/maas/audit/*.log
+      read_from: beginning
+    sonic_audit:
+      type: "file"
+      include:
+        - /var/log/network_sw/audit/*.log
+      read_from: beginning
+    cdi_audit:
+      type: "file"
+      include:
+        - /var/log/cdi/audit/*.log
+      read_from: beginning
+  sinks:
+    k8s_audit_loki:
+      type: loki
+      inputs:
+        - kubernetes_audit
+      labels:
+        job: "k8s_audit"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    mass_audit_loki:
+      type: loki
+      inputs:
+        - maas_audit
+      labels:
+        job: "maas_audit"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    sonic_audit_loki:
+      type: loki
+      inputs:
+        - sonic_audit
+      labels:
+        job: "sonic_audit"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    cdi_audit_loki:
+      type: loki
+      inputs:
+        - cdi_audit
+      labels:
+        job: "cdi_audit"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+extraVolumes:
+  - name: k8s-audit-log
+    hostPath:
+      path: /var/log/kubernetes/audit
+      type: Directory
+extraVolumeMounts:
+  - name: k8s-audit-log
+    mountPath: /var/log/kubernetes/audit
+    readOnly: true

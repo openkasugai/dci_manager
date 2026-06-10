@@ -1,0 +1,6 @@
+apiVersion: v2
+name: resource-pool-manager
+description: A Helm chart to distribute the project resource-pool-manager
+type: application
+version: v0.4.9
+appVersion: "v0.4.9"

@@ -1,0 +1,28 @@
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineHealthCheck
+metadata:
+  name: unhealthy-5m
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  clusterName: ${TENANT_NAME}
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: ${TENANT_NAME}
+  checks:
+    nodeStartupTimeoutSeconds: 0
+    unhealthyNodeConditions:
+    - type: Ready
+      status: Unknown
+      timeoutSeconds: 300
+    - type: Ready
+      status: "False"
+      timeoutSeconds: 300
+    - type: MemoryPressure
+      status: "True"
+      timeoutSeconds: 300
+    - type: DiskPressure
+      status: "True"
+      timeoutSeconds: 300
+  remediation:
+    triggerIf:
+      unhealthyLessThanOrEqualTo: 100%

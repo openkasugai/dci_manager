@@ -1,0 +1,19 @@
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-for-dci-app
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  strategy: Reconcile
+  clusterSelector:
+    matchLabels:
+      dciapp: enabled
+  resources:
+    - name: prometheus-adapter-config
+      kind: ConfigMap
+    - name: vector-dciapp-config
+      kind: ConfigMap
+    - name: argo-events-config
+      kind: ConfigMap
+    - name: temporal-config
+      kind: ConfigMap

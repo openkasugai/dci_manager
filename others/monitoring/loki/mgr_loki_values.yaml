@@ -1,0 +1,121 @@
+deploymentMode: SingleBinary
+loki:
+  analytics:
+    reporting_enabled: false
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 3
+  storage:
+    type: s3
+    bucketNames:
+      chunks: loki
+      ruler: loki-ruler
+      admin: loki-admin
+  storage_config:
+    aws:
+      s3: http://192.168.10.105:9000
+      bucketnames: loki
+      access_key_id: minio
+      secret_access_key: ******
+      s3forcepathstyle: true
+      insecure: true
+  memberlistConfig:
+    join_members:
+      - '{{ include "loki.memberlist" . }}'
+  limits_config:
+    allow_structured_metadata: false
+    ingestion_rate_mb: 1500 # default 4MBps
+    ingestion_burst_size_mb: 2250 # default 6MB
+    per_stream_rate_limit: 314572800 # default 3MB
+    retention_period: 240h
+  schemaConfig:
+    configs:
+      - from: 2023-01-01
+        object_store: s3
+        store: boltdb-shipper
+        schema: v11
+        index:
+          prefix: index_
+          period: 24h
+  compactor:
+    retention_enabled: true
+    retention_delete_delay: 2h
+    retention_delete_worker_count: 150
+    compaction_interval: 10m
+    delete_request_store: s3
+lokiCanary:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: "node-role.kubernetes.io/control-plane"
+      operator: "Exists"
+      effect: "NoSchedule"
+chunksCache:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: "node-role.kubernetes.io/control-plane"
+      operator: "Exists"
+      effect: "NoSchedule"
+gateway:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: "node-role.kubernetes.io/control-plane"
+      operator: "Exists"
+      effect: "NoSchedule"
+resultsCache:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: "node-role.kubernetes.io/control-plane"
+      operator: "Exists"
+      effect: "NoSchedule"
+write:
+  replicas: 0
+read:
+  replicas: 0
+backend:
+  replicas: 0
+singleBinary:
+  replicas: 3
+  persistence:
+    enabled: true
+    accessMode: ReadWriteOnce
+    storageClass: nfs-client
+  tolerations:
+    - key: "node-role.kubernetes.io/control-plane"
+      operator: "Exists"
+      effect: "NoSchedule"
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - single-binary
+              - key: app.kubernetes.io/instance
+                operator: In
+                values:
+                  - loki
+          topologyKey: kubernetes.io/hostname
+memcached:
+  image:
+    repository: "docker.io/library/memcached"
+memcachedExporter:
+  image:
+    repository: "docker.io/prom/memcached-exporter"
+sidecar:
+  image:
+    repository: "docker.io/kiwigrid/k8s-sidecar"
+memberlist:
+  service:
+    publishNotReadyAddresses: true

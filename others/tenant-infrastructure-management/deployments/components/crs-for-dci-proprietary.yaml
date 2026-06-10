@@ -1,0 +1,15 @@
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-for-dci-proprietary
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  strategy: Reconcile
+  clusterSelector:
+    matchLabels:
+      proprietary: enabled
+  resources:
+    - name: scale-controller-config
+      kind: ConfigMap
+    - name: app-conn-info-maker-dci-config
+      kind: ConfigMap

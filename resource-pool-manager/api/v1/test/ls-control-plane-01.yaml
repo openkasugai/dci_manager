@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dcirpm
+---
+apiVersion: example.com/v1
+kind: LogicalServer
+metadata:
+  name: control-plane-cots
+  namespace: dcirpm
+spec:
+  tenantLogicalInfraRef:
+    apiVersion: v1
+    kind: TenantLogicalInfra
+    name: my-cluster
+    namespace: dcirpm
+  role: control-plane
+  bootstrap:
+    dataSecretName: control-plane-cots-01
+  location: dc1
+  serverSpec:
+    type: COTSServer
+    os:
+      distribution: rhel
+      version: "9.6"
+  consumerRef:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+    kind: DCIMachine
+    name: control-plane-cots
+    namespace: capi-ns-1
+    uid: 85fc75f1-7492-4dfd-ba6c-9395f6929000

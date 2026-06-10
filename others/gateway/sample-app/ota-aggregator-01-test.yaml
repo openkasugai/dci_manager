@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ota-aggregator-01
+  namespace: dci
+  labels:
+    app.kubernetes.io/name: ota-aggregator-01
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ota-aggregator-01
+  template:
+    metadata:
+      labels:
+        app: connection
+        app.kubernetes.io/name: ota-aggregator-01
+    spec:
+      containers:
+        - name: ota-aggregator-01
+          image: nginx:latest
+          ports:
+            - containerPort: 80
+              protocol: TCP

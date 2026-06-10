@@ -1,0 +1,545 @@
+diff --git a/Makefile b/Makefile
+index 800e1187..b2ef1b67 100644
+--- a/Makefile
++++ b/Makefile
+@@ -38,6 +38,10 @@ TARGETS := $(MAKE_TARGETS) $(CMD_TARGETS)
+ DOCKER_TARGETS := $(patsubst %,docker-%, $(TARGETS))
+ .PHONY: $(TARGETS) $(DOCKER_TARGETS)
+ 
++BUILDAH_TARGETS := $(patsubst %,buildah-%, $(TARGETS))
++.PHONY: $(TARGETS) $(BUIDLAH_TARGETS)
++BUILDAH_CONTAINER := "k8s-test-infra-container"
++
+ GOOS ?= linux
+ GOARCH ?= $(shell uname -m | sed -e 's,aarch64,arm64,' -e 's,x86_64,amd64,')
+ ifeq ($(VERSION),)
+@@ -185,7 +189,7 @@ generate-clientset: .remove-clientset
+ .PHONY: .build-image build-image
+ build-image: .build-image
+ .build-image:
+-	make -f deployments/devel/Makefile .build-image
++	make -f deployments/devel/Makefile .build-image DOCKER=$(DOCKER)
+ 
+ ifeq ($(BUILD_DEVEL_IMAGE),yes)
+ $(DOCKER_TARGETS): .build-image
+@@ -205,6 +209,27 @@ $(DOCKER_TARGETS): docker-%:
+ 		$(BUILDIMAGE) \
+ 			make $(*)
+ 
++ifeq ($(BUILD_DEVEL_IMAGE),yes)
++$(BUILDAH_TARGETS): .build-image
++.shell: .build-image
++endif
++
++$(BUILDAH_TARGETS): buildah-%:
++	@echo "Make container $(BUILDAH_CONTAINER) from $(BUILDIMAGE)"
++	buildah from --name $(BUILDAH_CONTAINER) $(BUILDIMAGE)
++	@echo "Running 'make $(*)' in container $(BUILDAH_CONTAINER)"
++	buildah run \
++		-e GOCACHE=/tmp/.cache/go \
++		-e GOMODCACHE=/tmp/.cache/gomod \
++		-e GOLANGCI_LINT_CACHE=/tmp/.cache/golangci-lint \
++		--volume $(PWD):/work \
++		--workingdir /work \
++		--user $$(id -u):$$(id -g) \
++		$(BUILDAH_CONTAINER) \
++	        /bin/bash -c "git config --global --add safe.directory /work && make $(*)"
++	@echo "Delete container $(BUILDAH_CONTAINER)"
++	buildah rm $(BUILDAH_CONTAINER)
++
+ # Start an interactive shell using the development image.
+ PHONY: .shell
+ .shell:
+diff --git a/demo/clusters/k8s/build-dra-driver.sh b/demo/clusters/k8s/build-dra-driver.sh
+new file mode 100755
+index 00000000..a525e8f9
+--- /dev/null
++++ b/demo/clusters/k8s/build-dra-driver.sh
+@@ -0,0 +1,38 @@
++#!/usr/bin/env bash
++
++# Copyright 2023 The Kubernetes Authors.
++# Copyright 2023 NVIDIA CORPORATION.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# A reference to the current directory where this script is located
++CURRENT_DIR="$(cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd)"
++
++set -ex
++set -o pipefail
++
++source "${CURRENT_DIR}/scripts/common.sh"
++
++# Build the example driver image
++${SCRIPTS_DIR}/build-driver-image.sh
++
++# If a cluster is already running, load the image onto its nodes
++#EXISTING_CLUSTER="$(kind get clusters | grep -w "${KIND_CLUSTER_NAME}" || true)"
++#if [ "${EXISTING_CLUSTER}" != "" ]; then
++#	${SCRIPTS_DIR}/load-driver-image-into-kind.sh
++#fi
++
++set +x
++printf '\033[0;32m'
++echo "Driver build complete: ${DRIVER_IMAGE}"
++printf '\033[0m'
+diff --git a/demo/clusters/k8s/install-dra-driver-gpu.sh b/demo/clusters/k8s/install-dra-driver-gpu.sh
+new file mode 100755
+index 00000000..6df8fd9f
+--- /dev/null
++++ b/demo/clusters/k8s/install-dra-driver-gpu.sh
+@@ -0,0 +1,38 @@
++#!/usr/bin/env bash
++
++# Copyright 2023 The Kubernetes Authors.
++# Copyright 2023 NVIDIA CORPORATION.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++CURRENT_DIR="$(cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd)"
++
++set -ex
++set -o pipefail
++
++source "${CURRENT_DIR}/scripts/common.sh"
++
++kubectl label node -l node-role.x-k8s.io/worker --overwrite nvidia.com/gpu.present=true
++
++helm upgrade -i --create-namespace --namespace nvidia-dra-driver-gpu nvidia-dra-driver-gpu ${PROJECT_DIR}/deployments/helm/nvidia-dra-driver-gpu \
++    ${NVIDIA_CTK_PATH:+--set nvidiaCtkPath=${NVIDIA_CTK_PATH}} \
++    ${NVIDIA_DRIVER_ROOT:+--set nvidiaDriverRoot=${NVIDIA_DRIVER_ROOT}} \
++    ${MASK_NVIDIA_DRIVER_PARAMS:+--set maskNvidiaDriverParams=${MASK_NVIDIA_DRIVER_PARAMS}} \
++    --set gpuResourcesEnabledOverride=true \
++    --wait
++
++set +x
++printf '\033[0;32m'
++echo "Driver installation complete:"
++kubectl get pod -n nvidia-dra-driver-gpu
++printf '\033[0m'
+diff --git a/demo/clusters/k8s/scripts/build-driver-image.sh b/demo/clusters/k8s/scripts/build-driver-image.sh
+new file mode 100755
+index 00000000..8a2baefb
+--- /dev/null
++++ b/demo/clusters/k8s/scripts/build-driver-image.sh
+@@ -0,0 +1,42 @@
++#!/usr/bin/env bash
++
++# Copyright 2023 The Kubernetes Authors.
++# Copyright 2023 NVIDIA CORPORATION.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# A reference to the current directory where this script is located
++CURRENT_DIR="$(cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd)"
++
++set -ex
++set -o pipefail
++
++source "${CURRENT_DIR}/common.sh"
++
++# Create a temorary directory to hold all the artifacts we need for building the image
++TMP_DIR="$(mktemp -d)"
++cleanup() {
++    rm -rf "${TMP_DIR}"
++}
++trap cleanup EXIT
++
++# Go back to the root directory of this repo
++cd ${PROJECT_DIR}
++
++# Regenerate the CRDs and build the container image
++# TODO: This should be part of the image name
++make DOCKER=buildah build-image
++make buildah-generate
++make DOCKER=buildah -f deployments/container/Makefile build
++
++cd ${CURRENT_DIR}
+diff --git a/demo/clusters/k8s/scripts/common.sh b/demo/clusters/k8s/scripts/common.sh
+new file mode 100644
+index 00000000..e74b17f9
+--- /dev/null
++++ b/demo/clusters/k8s/scripts/common.sh
+@@ -0,0 +1,51 @@
++#!/usr/bin/env bash
++
++# Copyright 2023 The Kubernetes Authors.
++# Copyright 2023 NVIDIA CORPORATION.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# A reference to the current directory where this script is located
++SCRIPTS_DIR="$(cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd)"
++PROJECT_DIR="$(cd -- "$( dirname -- "${SCRIPTS_DIR}/../../../../.." )" &> /dev/null && pwd)"
++
++# We extract information from versions.mk
++function from_versions_mk() {
++    local makevar=$1
++    local value=$(grep -E "^\s*${makevar}\s+[\?:]= " ${PROJECT_DIR}/versions.mk)
++    echo ${value##*= }
++}
++DRIVER_NAME=$(from_versions_mk "DRIVER_NAME")
++DRIVER_IMAGE_REGISTRY=$(from_versions_mk "REGISTRY")
++DRIVER_IMAGE_VERSION=$(from_versions_mk "VERSION")
++
++: ${DRIVER_IMAGE_NAME:=${DRIVER_NAME}}
++: ${DRIVER_IMAGE_PLATFORM:="ubi9"}
++: ${DRIVER_IMAGE_TAG:=${DRIVER_IMAGE_VERSION}}
++# The derived name of the driver image to build
++: ${DRIVER_IMAGE:="${DRIVER_IMAGE_REGISTRY}/${DRIVER_IMAGE_NAME}:${DRIVER_IMAGE_TAG}"}
++
++# The kubernetes tag to build the kind cluster from
++# From https://github.com/kubernetes/kubernetes/tags
++# See also https://hub.docker.com/r/kindest/node/tags
++: ${KIND_K8S_REPO:="https://github.com/kubernetes/kubernetes.git"}
++: ${KIND_K8S_TAG:="v1.32.0"}
++
++# The name of the kind cluster to create
++: ${KIND_CLUSTER_NAME:="${DRIVER_NAME}-cluster"}
++
++# The path to kind's cluster configuration file
++: ${KIND_CLUSTER_CONFIG_PATH:="${SCRIPTS_DIR}/kind-cluster-config.yaml"}
++
++# The kind image to use. This image will be built if it is not available.
++: ${KIND_IMAGE:="kindest/node:${KIND_K8S_TAG}"}
+diff --git a/demo/clusters/k8s/scripts/kind-cluster-config.yaml b/demo/clusters/k8s/scripts/kind-cluster-config.yaml
+new file mode 100644
+index 00000000..b5af76c2
+--- /dev/null
++++ b/demo/clusters/k8s/scripts/kind-cluster-config.yaml
+@@ -0,0 +1,72 @@
++# Copyright 2023 The Kubernetes Authors.
++# Copyright 2023 NVIDIA CORPORATION.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++kind: Cluster
++apiVersion: kind.x-k8s.io/v1alpha4
++featureGates:
++  DynamicResourceAllocation: true
++containerdConfigPatches:
++# Enable CDI as described in
++# https://tags.cncf.io/container-device-interface#containerd-configuration
++- |-
++  [plugins."io.containerd.grpc.v1.cri"]
++    enable_cdi = true
++nodes:
++- role: control-plane
++  labels:
++    node-role.x-k8s.io/control-plane: ""
++  kubeadmConfigPatches:
++  - |
++    kind: ClusterConfiguration
++    apiServer:
++        extraArgs:
++          runtime-config: "resource.k8s.io/v1beta1=true"
++    scheduler:
++        extraArgs:
++          v: "1"
++    controllerManager:
++        extraArgs:
++          v: "1"
++  - |
++    kind: InitConfiguration
++    nodeRegistration:
++      kubeletExtraArgs:
++        v: "1"
++- role: worker
++  labels:
++    node-role.x-k8s.io/worker: ""
++  kubeadmConfigPatches:
++  - |
++    kind: JoinConfiguration
++    nodeRegistration:
++      kubeletExtraArgs:
++        v: "1"
++  extraMounts:
++  # We inject all NVIDIA GPUs using the nvidia-container-runtime.
++  # This requires `accept-nvidia-visible-devices-as-volume-mounts = true` be set
++  # in `/etc/nvidia-container-runtime/config.toml`
++  - hostPath: /dev/null
++    containerPath: /var/run/nvidia-container-devices/cdi/runtime.nvidia.com/gpu/all
++  # The generated CDI specification assumes that `nvidia-ctk` is available on a
++  # node -- specifically for the `nvidia-ctk hook` subcommand. As a workaround,
++  # we mount it from the host.
++  # TODO: Remove this once we have a more stable solution to make `nvidia-ctk`
++  # on the kind nodes.
++  - hostPath: /usr/bin/nvidia-ctk
++    containerPath: /usr/bin/nvidia-ctk
++  # We need to inject the fabricmanager socket to support MIG with toolkit 1.16.2
++  # TODO: Remove this once we have a version of the toolkit where this is not required
++  - hostPath: /run/nvidia-fabricmanager/socket
++    containerPath: /run/nvidia-fabricmanager/socket
+diff --git a/demo/specs/quickstart/gpu-test4.yaml b/demo/specs/quickstart/gpu-test4.yaml
+index b583c6b6..b6ba951d 100644
+--- a/demo/specs/quickstart/gpu-test4.yaml
++++ b/demo/specs/quickstart/gpu-test4.yaml
+@@ -18,26 +18,26 @@ spec:
+   spec:
+     devices:
+       requests:
+-      - name: mig-1g-5gb-0
++      - name: mig-1g-10gb-0
+         deviceClassName: mig.nvidia.com
+         selectors:
+         - cel:
+-            expression: "device.attributes['gpu.nvidia.com'].profile == '1g.5gb'"
+-      - name: mig-1g-5gb-1
++            expression: "device.attributes['gpu.nvidia.com'].profile == '1g.10gb'"
++      - name: mig-1g-10gb-1
+         deviceClassName: mig.nvidia.com
+         selectors:
+         - cel:
+-            expression: "device.attributes['gpu.nvidia.com'].profile == '1g.5gb'"
+-      - name: mig-2g-10gb
++            expression: "device.attributes['gpu.nvidia.com'].profile == '1g.10gb'"
++      - name: mig-2g-20gb
+         deviceClassName: mig.nvidia.com
+         selectors:
+         - cel:
+-            expression: "device.attributes['gpu.nvidia.com'].profile == '2g.10gb'"
+-      - name: mig-3g-20gb
++            expression: "device.attributes['gpu.nvidia.com'].profile == '2g.20gb'"
++      - name: mig-3g-40gb
+         deviceClassName: mig.nvidia.com
+         selectors:
+         - cel:
+-            expression: "device.attributes['gpu.nvidia.com'].profile == '3g.20gb'"
++            expression: "device.attributes['gpu.nvidia.com'].profile == '3g.40gb'"
+ 
+       constraints:
+       - requests: []
+@@ -52,7 +52,7 @@ metadata:
+   labels:
+     app: gpu-test4-pod
+ spec:
+-  replicas: 4
++  replicas: 1
+   selector:
+     matchLabels:
+       app: pod
+@@ -72,7 +72,7 @@ spec:
+         resources:
+           claims:
+           - name: mig-devices
+-            request: mig-1g-5gb-0
++            request: mig-1g-10gb-0
+       - name: ctr1
+         image: ubuntu:22.04
+         command: ["bash", "-c"]
+@@ -80,7 +80,7 @@ spec:
+         resources:
+           claims:
+           - name: mig-devices
+-            request: mig-1g-5gb-1
++            request: mig-1g-10gb-1
+       - name: ctr2
+         image: ubuntu:22.04
+         command: ["bash", "-c"]
+@@ -88,7 +88,7 @@ spec:
+         resources:
+           claims:
+           - name: mig-devices
+-            request: mig-2g-10gb
++            request: mig-2g-20gb
+       - name: ctr3
+         image: ubuntu:22.04
+         command: ["bash", "-c"]
+@@ -96,7 +96,7 @@ spec:
+         resources:
+           claims:
+           - name: mig-devices
+-            request: mig-3g-20gb
++            request: mig-3g-40gb
+       tolerations:
+       - key: "nvidia.com/gpu"
+         operator: "Exists"
+diff --git a/deployments/container/Makefile b/deployments/container/Makefile
+index a83d4c30..56a0b7ca 100644
+--- a/deployments/container/Makefile
++++ b/deployments/container/Makefile
+@@ -77,6 +77,21 @@ build-%: DOCKERFILE = $(CURDIR)/deployments/container/Dockerfile
+ 
+ # Use a generic build target to build the relevant images
+ $(IMAGE_TARGETS): image-%:
++ifeq ($(DOCKER),buildah)
++	DOCKER_BUILDKIT=1 \
++		buildah $(BUILDX) bud --pull \
++		$(DOCKER_BUILD_OPTIONS) \
++		$(DOCKER_BUILD_PLATFORM_OPTIONS) \
++		--tag $(IMAGE) \
++		--build-arg TARGETARCH="$(BUILDAH_TARGETARCH)" \
++		--build-arg BASE_DIST="$(DIST)" \
++		--build-arg CUDA_VERSION="$(CUDA_VERSION)" \
++		--build-arg GOLANG_VERSION="$(GOLANG_VERSION)" \
++		--build-arg VERSION="$(VERSION)" \
++		--build-arg GIT_COMMIT="$(GIT_COMMIT)" \
++		-f $(DOCKERFILE) \
++		$(CURDIR)
++else
+ 	DOCKER_BUILDKIT=1 \
+ 		$(DOCKER) $(BUILDX) build --pull \
+ 		--provenance=false --sbom=false \
+@@ -88,6 +103,7 @@ $(IMAGE_TARGETS): image-%:
+ 		--build-arg GIT_COMMIT="$(GIT_COMMIT)" \
+ 		-f $(DOCKERFILE) \
+ 		$(CURDIR)
++endif
+ 
+ # Handle the default build target.
+ .PHONY: build
+diff --git a/deployments/container/native-only.mk b/deployments/container/native-only.mk
+index deff681a..e3304d07 100644
+--- a/deployments/container/native-only.mk
++++ b/deployments/container/native-only.mk
+@@ -15,6 +15,7 @@
+ PUSH_ON_BUILD ?= false
+ ARCH ?= $(shell uname -m | sed -e 's,aarch64,arm64,' -e 's,x86_64,amd64,')
+ DOCKER_BUILD_PLATFORM_OPTIONS = --platform=linux/$(ARCH)
++BUILDAH_TARGETARCH = $(ARCH)
+ 
+ ifeq ($(PUSH_ON_BUILD),true)
+ $(BUILD_TARGETS): build-%: image-%
+@@ -25,8 +26,16 @@ endif
+ 
+ # For the default distribution we also retag the image.
+ # Note: This needs to be updated for multi-arch images.
++ifeq ($(DOCKER),buldah)
++ifeq ($(IMAGE_TAG),$(VERSION)-$(DIST))
++$(DEFAULT_PUSH_TARGET):
++	buildah inspect $(IMAGE) > /dev/null || buildah pull $(IMAGE)
++	buildah tag $(IMAGE) $(subst :$(IMAGE_TAG),:$(VERSION),$(IMAGE))
++endif
++else
+ ifeq ($(IMAGE_TAG),$(VERSION)-$(DIST))
+ $(DEFAULT_PUSH_TARGET):
+ 	$(DOCKER) image inspect $(IMAGE) > /dev/null || $(DOCKER) pull $(IMAGE)
+ 	$(DOCKER) tag $(IMAGE) $(subst :$(IMAGE_TAG),:$(VERSION),$(IMAGE))
+ endif
++endif
+diff --git a/deployments/devel/Makefile b/deployments/devel/Makefile
+index 8ce6607a..57583630 100644
+--- a/deployments/devel/Makefile
++++ b/deployments/devel/Makefile
+@@ -40,12 +40,24 @@ DOCKERFILE_CONTEXT = deployments/devel
+ 
+ .PHONY: .build-image
+ .build-image:
++ifeq ($(DOCKER),buildah)
++	buildah bud \
++		--build-arg GOLANG_VERSION="$(GOLANG_VERSION)" \
++		--build-arg CLIENT_GEN_VERSION="$(CLIENT_GEN_VERSION)" \
++		--build-arg CONTROLLER_GEN_VERSION="$(CONTROLLER_GEN_VERSION)" \
++		--build-arg GOLANGCI_LINT_VERSION="$(GOLANGCI_LINT_VERSION)" \
++		--build-arg MOQ_VERSION="$(MOQ_VERSION)" \
++		--tag $(BUILDIMAGE) \
++		-f $(DOCKERFILE_DEVEL) \
++		$(DOCKERFILE_CONTEXT)
++else
+ 	$(DOCKER) build \
+ 		--progress=plain \
+ 		--build-arg GOLANG_VERSION=$(GOLANG_VERSION) \
+ 		--tag $(BUILDIMAGE) \
+ 		-f $(DOCKERFILE_DEVEL) \
+ 		$(DOCKERFILE_CONTEXT)
++endif
+ 
+ modules:
+ 	go mod tidy
+diff --git a/deployments/helm/nvidia-dra-driver-gpu/values.yaml b/deployments/helm/nvidia-dra-driver-gpu/values.yaml
+index dada597f..a277aa5c 100644
+--- a/deployments/helm/nvidia-dra-driver-gpu/values.yaml
++++ b/deployments/helm/nvidia-dra-driver-gpu/values.yaml
+@@ -20,12 +20,14 @@
+ # If the NVIDIA GPU driver is managed using the NVIDIA GPU Driver Container,
+ # this is typically /run/nvidia/driver.
+ # For driver installed directly on a host, a value of `/` is used.
+-nvidiaDriverRoot: /
++# nvidiaDriverRoot: /
++nvidiaDriverRoot: /run/nvidia/driver
+ 
+ # Specify the path of CTK binary (nvidia-ctk) on the host,
+ # as it should appear in the the generated CDI specification.
+ # The path depends on the system that runs on the node.
+-nvidiaCtkPath: /usr/bin/nvidia-ctk
++# nvidiaCtkPath: /usr/bin/nvidia-ctk
++nvidiaCtkPath: /usr/local/nvidia/toolkit/nvidia-ctk
+ 
+ nameOverride: ""
+ fullnameOverride: ""
+diff --git a/deployments/devel/Dockerfile b/deployments/devel/Dockerfile
+index a0679914..0bfbce78 100644
+--- a/deployments/devel/Dockerfile
++++ b/deployments/devel/Dockerfile
+@@ -14,7 +14,7 @@
+
+ # This Dockerfile is also used to define the golang version used in this project
+ # This allows dependabot to manage this version in addition to other images.
+-FROM golang:1.23.1
++FROM docker.io/golang:1.23.1
+
+ WORKDIR /work
+ COPY * .
+diff --git a/hack/golang-version.sh b/hack/golang-version.sh
+index 81685cc7..4c07bace 100755
+--- a/hack/golang-version.sh
++++ b/hack/golang-version.sh
+@@ -17,6 +17,6 @@ SCRIPTS_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )"/../hack && pwd )"
+
+ DOCKERFILE_ROOT=${SCRIPTS_DIR}/../deployments/devel
+
+-GOLANG_VERSION=$(grep -E "^FROM golang:.*$" ${DOCKERFILE_ROOT}/Dockerfile | grep -oE "[0-9\.]+")
++GOLANG_VERSION=$(grep -E "^FROM .*golang:.*$" ${DOCKERFILE_ROOT}/Dockerfile | cut -d : -f 2)
+
+ echo $GOLANG_VERSION

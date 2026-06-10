@@ -1,0 +1,233 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: watch-gpu-status-config
+  namespace: ${TENANT_NAMESPACE}
+data:
+  watch-gpu-status-namespace.yaml: |
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: watch-gpu-status
+  watch-gpu-status-serviceaccount.yaml: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: watch-gpu-status-service-account
+      namespace: watch-gpu-status
+  watch-gpu-status-clusterrolebinding.yaml: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: watch-gpu-status-bind
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cluster-admin
+    subjects:
+      - kind: ServiceAccount
+        name: watch-gpu-status-service-account
+        namespace: watch-gpu-status
+  watch-gpu-status-mig-config-labeler-config.yaml: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: mig-config-labeler
+      namespace: watch-gpu-status
+      labels:
+        app: mig-config-labeler
+    spec:
+      selector:
+        matchLabels:
+          app: mig-config-labeler
+      template:
+        metadata:
+          labels:
+            app: mig-config-labeler
+        spec:
+          serviceAccountName: watch-gpu-status-service-account
+          tolerations:
+            - operator: Exists
+    
+          # Target Nodes: Match the target nodes to those of the MIG Manager
+          # These are listed as the labels that the MIG Manager DaemonSet uses to select target nodes
+          nodeSelector:
+            nvidia.com/gpu.deploy.mig-manager: "true"
+    
+          initContainers:
+            - name: set-mig-config-once
+              image: docker.io/alpine/k8s:1.34.1
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+                - name: DESIRED_MIG_CONFIG
+                  value: "all-min-slice"
+                - name: INIT_ANNOTATION_KEY
+                  value: "mig-labeler.nvidia.com/initialized"
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -euo pipefail
+
+                  log() {
+                    level="$1"; shift
+                    # add timestamp
+                    printf '[%s] %s %s\n' "$level" "$(date -Is)" "$*"
+                  }
+
+                  # 1) Once the initial processing is complete, do not touch it at all thereafter
+                  # this is crucial to ensure it does not revert even after a reboot
+                  INIT_KEY_ESCAPED="$(printf '%s' "${INIT_ANNOTATION_KEY}" | sed 's/\./\\./g')"
+                  INIT="$(kubectl get node "${NODE_NAME}" -o jsonpath="{.metadata.annotations.${INIT_KEY_ESCAPED}}" 2>/dev/null || true)"
+                  if [ "${INIT}" = "true" ]; then
+                    log INFO "Already initialized on this node. Skip forever."
+                    exit 0
+                  fi
+    
+                  # 2) Check the current MIG configuration (empty if not set)
+                  CUR_CFG="$(kubectl get node "${NODE_NAME}" -o jsonpath='{.metadata.labels.nvidia\.com/mig\.config}' 2>/dev/null || true)"
+                  log INFO "NODE=${NODE_NAME} CUR_CFG=${CUR_CFG:-<empty>} DESIRED=${DESIRED_MIG_CONFIG}"
+    
+                  # 3) Conditions for selecting the default option on the first attempt (playing it safe)
+                  # When MIG is enabled, the default setting for nvidia.com/mig.config is “all-disabled”.
+                  # Profiles are applied by updating the label.
+                  if [ -z "${CUR_CFG}" ] || [ "${CUR_CFG}" = "all-disabled" ]; then
+                    log INFO "Applying default MIG config label once: nvidia.com/mig.config=${DESIRED_MIG_CONFIG}"
+                    # When you update nvidia.com/mig.config, MIG Manager will proceed to apply that profile
+                    kubectl label node "${NODE_NAME}" "nvidia.com/mig.config=${DESIRED_MIG_CONFIG}" --overwrite
+                  else
+                    log INFO "MIG config already set to '${CUR_CFG}'. Will NOT override."
+                  fi
+    
+                  # 4) Set the “processed” flag (even if this value is changed during operation, it will not be reset)
+                  kubectl annotate node "${NODE_NAME}" "${INIT_ANNOTATION_KEY}=true" --overwrite
+                  log INFO "Marked node as initialized: ${INIT_ANNOTATION_KEY}=true"
+    
+          # A background container to keep the DaemonSet running (that does nothing) 
+          containers:
+            - name: pause
+              image: registry.k8s.io/pause:3.9
+              imagePullPolicy: IfNotPresent
+  watch-gpu-status-script-config.yaml: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: watch-gpu-status-script-config
+      namespace: watch-gpu-status
+    data:
+      watch_gpu_status.sh: |
+        #!/bin/bash
+        
+        NAMESPACE=gpu-operator
+        CM_NAME=cuda-validator-state
+        DRA_NAMESPACE=nvidia-dra-driver-gpu
+        DRA_DS=nvidia-dra-driver-gpu-kubelet-plugin
+
+        log() {
+          level="$1"; shift
+          # add timestamp
+          printf '[%s] %s %s\n' "$level" "$(date -Is)" "$*"
+        }
+
+        while true; do
+        
+          CURRENT=$(kubectl get pods -n $NAMESPACE -o json | jq -c '
+            .items
+            | map(
+                select(.metadata.name | contains("cuda-validator"))
+                | {
+                    owner: (
+                      .metadata.ownerReferences[]?
+                      | select(.controller == true)
+                      | .uid
+                    ),
+                    finishedAt: (
+                      [
+                        .status.containerStatuses[]?
+                        | select(.state.terminated != null)
+                        | .state.terminated.finishedAt
+                      ] | max // empty
+                    )
+                  }
+              )
+            | map(select(.owner != null and .finishedAt != null))
+            | if length == 0 then empty
+              else
+                group_by(.owner)
+                | map({
+                    key: .[0].owner,
+                    value: (map(.finishedAt) | max)
+                  })
+                | from_entries
+              end
+          ')
+          
+          # skip if CURRENT is empty data
+          if [ -z "$CURRENT" ] || [ "$CURRENT" = "null" ] || [ "$CURRENT" = "{}" ]; then
+            log INFO "skip: no valid finishedAt"
+            sleep 30
+            continue
+          fi
+        
+          # Get ConfigMap (If not, initialize)
+          CM=$(kubectl get cm $CM_NAME -n $NAMESPACE -o json 2>/dev/null | jq -r '.data.state // "{}"')
+        
+          if [ "$CM" == "" ]; then
+            CM="{}"
+          fi
+        
+          # check update
+          if [ "$CURRENT" != "$CM" ]; then
+            log INFO "cuda-validator finishedAt update"
+        
+            log INFO "$CURRENT"
+        
+            # ConfigMap update
+            kubectl create configmap $CM_NAME \
+              -n $NAMESPACE \
+              --from-literal=state="$CURRENT" \
+              -o yaml --dry-run=client | kubectl apply -f -
+        
+            # Restart DRA DaemonSet
+            kubectl rollout restart daemonset -n $DRA_NAMESPACE $DRA_DS
+          fi
+        
+          sleep 30
+        done
+  watch-gpu-status-job.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: watch-gpu-status-job
+      namespace: watch-gpu-status
+    spec:
+      template:
+        spec:
+          serviceAccountName: watch-gpu-status-service-account
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+          containers:
+          - name: watch-gpu-status-container
+            image: docker.io/alpine/k8s:1.34.1
+            command: ["/script/watch_gpu_status.sh"]
+            volumeMounts:
+              - name: script-volume
+                mountPath: /script
+          restartPolicy: Never
+          volumes:
+            - name: script-volume
+              configMap:
+                name: watch-gpu-status-script-config
+                items:
+                  - key: watch_gpu_status.sh
+                    path: watch_gpu_status.sh
+                    mode: 0755
+      ttlSecondsAfterFinished: 300

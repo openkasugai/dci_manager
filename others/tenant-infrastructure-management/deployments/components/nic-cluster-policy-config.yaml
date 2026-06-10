@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nic-cluster-policy-config
+  namespace: ${TENANT_NAMESPACE}
+data:
+  nic-cluster-policy.yaml: |
+    apiVersion: mellanox.com/v1alpha1
+    kind: NicClusterPolicy
+    metadata:
+      name: nic-cluster-policy
+    spec:
+      nvIpam:
+        enableWebhook: false
+        image: nvidia-k8s-ipam
+        imagePullSecrets: []
+        repository: nvcr.io/nvidia/mellanox
+        version: network-operator-v25.7.0
+      ofedDriver:
+        forcePrecompiled: false
+        image: doca-driver
+        imagePullSecrets: []
+        livenessProbe:
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 30
+        repository: nvcr.io/nvidia/mellanox
+        startupProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 20
+        terminationGracePeriodSeconds: 300
+        upgradePolicy:
+          autoUpgrade: true
+          drain:
+            deleteEmptyDir: true
+            enable: true
+            force: true
+            podSelector: ""
+            timeoutSeconds: 300
+          maxParallelUpgrades: 1
+          safeLoad: false
+        version: doca3.1.0-25.07-0.9.7.0-0
+      rdmaSharedDevicePlugin:
+        config: |
+          {
+            "configList": [
+              {
+                "resourceName": "rdma_shared_device",
+                "rdmaHcaMax": 63,
+                "selectors": {
+                  "vendors": ["15b3"],
+                  "deviceIDs": [],
+                  "drivers": [],
+                  "ifNames": [],
+                  "linkTypes": []
+                }
+              }
+            ]
+          }
+        image: k8s-rdma-shared-dev-plugin
+        imagePullSecrets: []
+        repository: nvcr.io/nvidia/mellanox
+        version: network-operator-v25.7.0
+      secondaryNetwork:
+        multus:
+          image: multus-cni
+          imagePullSecrets: []
+          repository: nvcr.io/nvidia/mellanox
+          version: network-operator-v25.7.0

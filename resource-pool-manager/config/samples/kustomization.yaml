@@ -1,0 +1,7 @@
+## Append samples of your project ##
+resources:
+- v1_logicalserver.yaml
+- v1_tenantlogicalinfra.yaml
+- v1_devicealert.yaml
+- v1_machinealert.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples

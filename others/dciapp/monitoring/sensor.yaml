@@ -1,0 +1,148 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dci-app-state-sensor-sa
+  namespace: argo-events
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dci-app-state-full-access
+rules:
+  - apiGroups: ["example.com"]
+    resources: ["dciappstates"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dci-app-state-sensor-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dci-app-state-full-access
+subjects:
+  - kind: ServiceAccount
+    name: dci-app-state-sensor-sa
+    namespace: argo-events
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Sensor
+metadata:
+  name: dci-app-state-sensor
+  namespace: argo-events
+spec:
+  template:
+    container:
+      env:
+        - name: LOG_LEVEL
+          value: debug
+    serviceAccountName: dci-app-state-sensor-sa
+  dependencies:
+    - name: computation-dep
+      eventSourceName: dci-app-state-webhook
+      eventName: computation
+    - name: connection-dep
+      eventSourceName: dci-app-state-webhook
+      eventName: connection
+  triggers:
+    - template:
+        name: create-or-update-dci-app-state-computation
+        conditions: computation-dep
+        k8s:
+          operation: patch
+          parameters:
+            - src:
+                dependencyName: computation-dep
+                dataKey: body.metadata.name
+              dest: metadata.name
+            - src:
+                dependencyName: computation-dep
+                dataKey: body.metadata.namespace
+              dest: metadata.namespace
+            - src:
+                dependencyName: computation-dep
+                dataKey: body.metadata.name
+              dest: metadata.ownerReferences.0.name
+            - src:
+                dependencyName: computation-dep
+                dataKey: body.metadata.uid
+              dest: metadata.ownerReferences.0.uid
+            - src:
+                dependencyName: computation-dep
+                dataKey: body.spec.type
+              dest: spec.type
+            - src:
+                dependencyName: computation-dep
+                dataKey: body.status.computationAppStatus
+                useRawData: true
+              dest: status.computationAppStatus
+          source:
+            resource:
+              apiVersion: example.com/v1
+              kind: DCIAppState
+              metadata:
+                name: ""
+                namespace: ""
+                ownerReferences:
+                  - apiVersion: "v1"
+                    kind: "pod"
+                    name: ""
+                    uid: ""
+              spec:
+                type: ""
+              status:
+                computationAppStatus:
+                   appState: ""
+                   operationState: ""
+                   processingTotal: 0   
+    - template:
+        name: create-or-update-dci-app-state-connection
+        conditions: connection-dep
+        k8s:
+          operation: patch
+          parameters:
+            - src:
+                dependencyName: connection-dep
+                dataKey: body.metadata.name
+              dest: metadata.name
+            - src:
+                dependencyName: connection-dep
+                dataKey: body.metadata.namespace
+              dest: metadata.namespace
+            - src:
+                dependencyName: connection-dep
+                dataKey: body.metadata.name
+              dest: metadata.ownerReferences.0.name
+            - src:
+                dependencyName: connection-dep
+                dataKey: body.metadata.uid
+              dest: metadata.ownerReferences.0.uid
+            - src:
+                dependencyName: connection-dep
+                dataKey: body.spec.type
+              dest: spec.type
+            - src:
+                dependencyName: connection-dep
+                dataKey: body.status.connectionAppStatus
+                useRawData: true
+              dest: status.connectionAppStatus
+          source:
+            resource:
+              apiVersion: example.com/v1
+              kind: DCIAppState
+              metadata:
+                name: ""
+                namespace: ""
+                ownerReferences:
+                  - apiVersion: "v1"
+                    kind: "pod"
+                    name: ""
+                    uid: ""
+              spec:
+                type: ""
+              status:
+                connectionAppStatus:
+                   appState: ""
+                   operationState: ""
+                   processingTotal: 0

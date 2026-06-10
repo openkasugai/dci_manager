@@ -1,0 +1,428 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-config
+  namespace: ${TENANT_NAMESPACE}
+data:
+  temporal-serviceaccount.yaml: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: temporal-service-account
+      namespace: temporal
+  temporal-clusterrolebinding.yaml: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: temporal-bind
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cluster-admin
+    subjects:
+      - kind: ServiceAccount
+        name: temporal-service-account
+        namespace: temporal
+  temporal-config.yaml: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: temporal-config
+      namespace: temporal
+    data:
+      temporal_cluter_role.yaml: |
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        metadata:
+          name: temporal-k8s-monitor
+        rules:
+        # Pods
+        - apiGroups: [""]
+          resources: ["pods"]
+          verbs: ["get", "list", "watch"]
+        # ResourceClaims (DRA)
+        - apiGroups: ["resource.k8s.io"]
+          resources: ["resourceclaims"]
+          verbs: ["get", "list", "watch"]
+
+      temporal_cluter_role_binding.yaml: |
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata:
+          name: temporal-k8s-monitor
+        subjects:
+        - kind: ServiceAccount
+          name: default
+          namespace: temporal
+        roleRef:
+          kind: ClusterRole
+          name: temporal-k8s-monitor
+          apiGroup: rbac.authorization.k8s.io
+
+      rbac-temporal-dciappstates.yaml: |
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata:
+          name: temporal-dciappstates-role
+          namespace: dci
+        rules:
+        - apiGroups:
+          - example.com
+          resources:
+          - dciappstates
+          verbs:
+          - create
+          - get
+          - list
+          - patch
+          - update
+          - watch
+        - apiGroups:
+          - example.com
+          resources:
+          - dciappstates/status
+          verbs:
+          - get
+        ---
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        metadata:
+          name: temporal-dciappstates-rolebinding
+          namespace: dci
+        subjects:
+        - kind: ServiceAccount
+          name: default
+          namespace: temporal
+        roleRef:
+          kind: Role
+          name: temporal-dciappstates-role
+          apiGroup: rbac.authorization.k8s.io
+
+      k8s-workflow-patch.yaml: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: temporal-workflow
+          namespace: temporal
+        spec:
+          replicas: 3
+          strategy:
+            type: RollingUpdate
+            rollingUpdate:
+              maxUnavailable: 1
+              maxSurge: 0
+          selector:
+            matchLabels:
+              app: temporal-workflow
+          template:
+            metadata:
+              labels:
+                app: temporal-workflow
+            spec:
+              affinity:
+                podAntiAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    - labelSelector:
+                        matchExpressions:
+                          - key: app
+                            operator: In
+                            values: ["temporal-workflow"]
+                      topologyKey: "kubernetes.io/hostname"
+              tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                operator: "Exists"
+                effect: "NoSchedule"
+              nodeSelector:
+                node-role.kubernetes.io/control-plane: ""
+              containers:
+              - name: worker
+                image: '${KUBE_VIP_IP_ADDRESS}:30003/offerings/temporal-workflow:${CUSTOM_IMAGE_TAG}'
+                imagePullPolicy: IfNotPresent
+                env:
+                - name: TEMPORAL_NAMESPACE
+                  value: default
+                - name: TEMPORAL_ADDRESS
+                  value: temporal-stack-frontend.temporal.svc.cluster.local:7233
+                - name: PROMETHEUS_URL
+                  value: "http://para-redundancy-prometheuses-service.prometheus.svc.cluster.local:9090"
+                - name: CPU_UTIL_RANGE
+                  value: "5m"
+                - name: RESOURCE_API_VERSION
+                  value: "${API_VERSION}"
+                - name: HISTORY_EVENT_THRESHOLD
+                  value: "25000"
+
+      shared-count-config.yaml: |
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: shard-config
+          namespace: temporal
+        data:
+          SHARD_COUNT: "3"
+
+      k8s-client-patch.yaml: |
+        apiVersion: batch/v1
+        kind: Job
+        metadata:
+          name: temporal-client
+          namespace: temporal
+        spec:
+          template:
+            spec:
+              restartPolicy: Never
+              tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                operator: "Exists"
+                effect: "NoSchedule"
+              nodeSelector:
+                node-role.kubernetes.io/control-plane: ""
+              containers:
+                - name: client
+                  image: '${KUBE_VIP_IP_ADDRESS}:30003/offerings/temporal-client:${CUSTOM_IMAGE_TAG}'
+                  imagePullPolicy: IfNotPresent
+                  env:
+                    - name: TEMPORAL_NAMESPACE
+                      value: default
+                    - name: TEMPORAL_ADDRESS
+                      value: temporal-stack-frontend.temporal.svc.cluster.local:7233
+                    - name: SHARD_COUNT
+                      valueFrom:
+                        configMapKeyRef:
+                          name: shard-config
+                          key: SHARD_COUNT
+                          optional: true
+      k8s-signal-gateway-patch.yaml: |
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: temporal-gateway
+          namespace: temporal
+        spec:
+          replicas: 3
+          strategy:
+            type: RollingUpdate
+            rollingUpdate:
+              maxUnavailable: 1
+              maxSurge: 0
+          selector:
+            matchLabels:
+              app: temporal-gateway
+          template:
+            metadata:
+              labels:
+                app: temporal-gateway
+            spec:
+              affinity:
+                podAntiAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    - labelSelector:
+                        matchExpressions:
+                          - key: app
+                            operator: In
+                            values: ["temporal-gateway"]
+                      topologyKey: "kubernetes.io/hostname"
+              tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                operator: "Exists"
+                effect: "NoSchedule"
+              nodeSelector:
+                node-role.kubernetes.io/control-plane: ""
+              containers:
+              - name: worker
+                image: '${KUBE_VIP_IP_ADDRESS}:30003/offerings/temporal-gateway:${CUSTOM_IMAGE_TAG}'
+                imagePullPolicy: IfNotPresent
+                ports:
+                - containerPort: 8080
+                env:
+                - name: TEMPORAL_NAMESPACE
+                  value: default
+                - name: TEMPORAL_ADDRESS
+                  value: temporal-stack-frontend.temporal.svc.cluster.local:7233
+                - name: SHARD_COUNT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: shard-config
+                      key: SHARD_COUNT
+                      optional: true
+                - name: MAX_SIGNAL_BUF_SIZE
+                  value: "600"
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: temporal-gateway
+          namespace: temporal
+        spec:
+          selector:
+            app: temporal-gateway
+          ports:
+            - protocol: TCP
+              port: 8080
+              targetPort: 8080
+          type: ClusterIP
+
+      install_temporal.sh: |
+        #!/bin/bash
+
+        log() {
+          level="$1"; shift
+          # add timestamp
+          printf '[%s] %s %s\n' "$level" "$(date -Is)" "$*"
+        }
+
+        log INFO "Start install_temporal.sh"
+
+        # 1) apply ClusterRole and ClusterRoleBinding
+        kubectl apply -f /script/temporal_cluter_role.yaml
+        kubectl apply -f /script/temporal_cluter_role_binding.yaml
+
+        # 2) wait for temporal componets Ready
+
+        TIMEOUT=600s
+        
+        # 1. temporal-stack-cassandra-0, elasticsearch-master-0 
+        # (No initContainer processing; startup begins immediately. No specific order required between these.)
+        log INFO "Waiting for Temporal statefulsets to become Ready..."
+        STATEFULSETS=(
+        elasticsearch-master
+        temporal-stack-cassandra
+        )
+
+        for STATEFULSET in "${STATEFULESETS[@]}"; do
+          log INFO "Waiting for statefulset/$STATEFULSET rollout..."
+          kubectl rollout status statefulset/$STATEFULSET \
+          -n temporal \
+          --timeout=$TIMEOUT
+        done
+        log INFO "All Temporal statefulset are ready."
+
+        # 2.temporal-stack-schema 
+        # (Has an initContainer. Processing succeeds once #1 completes startup.)
+        log INFO "Waiting for Temporal schema job to Complete..."
+        kubectl wait \
+        --for=condition=complete \
+        job/temporal-stack-schema-1 \
+        -n temporal \
+        --timeout=$TIMEOUT
+        log INFO "Temporal schema job completed."
+
+        # 3. temporal-stack-frontend, temporal-stack-history, temporal-stack-matching, temporal-stack-worker 
+        # (Have initContainers. They wait for the processing results from #2. There is no specific order among these.)
+        log INFO "Waiting for Temporal deployments to become Ready..."
+        DEPLOYMENTS=(
+        temporal-stack-admintools
+        temporal-stack-frontend
+        temporal-stack-history
+        temporal-stack-matching
+        temporal-stack-web
+        temporal-stack-worker
+        )
+        
+        for DEPLOY in "${DEPLOYMENTS[@]}"; do
+          log INFO "Waiting for deployment/$DEPLOY rollout..."
+          kubectl rollout status deployment/$DEPLOY \
+          -n temporal \
+          --timeout=$TIMEOUT
+        done
+        log INFO "All Temporal deployments are ready."
+
+        log INFO "All Temporal components are ready."
+        
+        # 3) apply workflow
+        export KUBE_VIP_IP_ADDRESS=`kubectl get pods -n kube-system | grep kube-vip | awk '{print $1}' | head -n 1 | xargs -I {} kubectl get pod {} -n kube-system -o jsonpath='{.spec.containers[0].env[?(@.name=="vip_address")].value}'`
+        export API_VERSION=$(kubectl api-resources | grep "resourceclaims " | awk '{print $2}' | awk -F'/' '{print $NF}')
+        envsubst < /script/k8s-workflow-patch.yaml > /work/k8s-workflow.yaml
+
+        kubectl apply -f /script/rbac-temporal-dciappstates.yaml
+        kubectl apply -f /work/k8s-workflow.yaml
+
+        log INFO "Waiting for deployment/temporal-workflow rollout..."
+        kubectl rollout status deployment/temporal-workflow \
+        -n temporal \
+        --timeout=$TIMEOUT
+        log INFO "temporal-workflow are ready."
+
+        # 4) apply client and signal-gateway
+        envsubst < /script/k8s-client-patch.yaml > /work/k8s-client.yaml
+        envsubst < /script/k8s-signal-gateway-patch.yaml > /work/k8s-signal-gateway.yaml
+
+        kubectl apply -f /script/shared-count-config.yaml
+        kubectl apply -f /work/k8s-client.yaml
+
+        log INFO "Waiting for temporal-client job to Complete..."
+        kubectl wait \
+        --for=condition=complete \
+        job/temporal-client \
+        -n temporal \
+        --timeout=$TIMEOUT
+        log INFO "temporal-client job completed."
+
+        kubectl apply -f /work/k8s-signal-gateway.yaml
+
+        log INFO "Waiting for deployment/temporal-gateway rollout..."
+        kubectl rollout status deployment/temporal-gateway  \
+        -n temporal \
+        --timeout=$TIMEOUT
+        log INFO "temporal-gateway are ready."
+
+        log INFO "Finish install_temporal.sh"
+
+  temporal-job.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: temporal-setup-job
+      namespace: temporal
+    spec:
+      template:
+        spec:
+          serviceAccountName: temporal-service-account
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+          containers:
+          - name: temporal-setup-container
+            image: docker.io/alpine/k8s:1.34.1
+            command: ["/script/install_temporal.sh"]
+            volumeMounts:
+              - name: script-volume
+                mountPath: /script
+              - name: patch-work
+                mountPath: /work
+          restartPolicy: Never
+          volumes:
+            - name: script-volume
+              configMap:
+                name: temporal-config
+                items:
+                  - key: temporal_cluter_role.yaml
+                    path: temporal_cluter_role.yaml
+                    mode: 0600
+                  - key: temporal_cluter_role_binding.yaml
+                    path: temporal_cluter_role_binding.yaml
+                    mode: 0600
+                  - key: rbac-temporal-dciappstates.yaml
+                    path: rbac-temporal-dciappstates.yaml
+                    mode: 0600
+                  - key: k8s-workflow-patch.yaml
+                    path: k8s-workflow-patch.yaml
+                    mode: 0600
+                  - key: shared-count-config.yaml
+                    path: shared-count-config.yaml
+                    mode: 0600
+                  - key: k8s-client-patch.yaml
+                    path: k8s-client-patch.yaml
+                    mode: 0600
+                  - key: k8s-signal-gateway-patch.yaml
+                    path: k8s-signal-gateway-patch.yaml
+                    mode: 0600
+                  - key: install_temporal.sh
+                    path: install_temporal.sh
+                    mode: 0755
+            - name: patch-work
+              emptyDir: {}
+      ttlSecondsAfterFinished: 300

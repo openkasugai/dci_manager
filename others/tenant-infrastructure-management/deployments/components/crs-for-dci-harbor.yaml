@@ -1,0 +1,13 @@
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-for-dci-harbor
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  strategy: Reconcile
+  clusterSelector:
+    matchLabels:
+      harbor: enabled
+  resources:
+    - name: harbor-config
+      kind: ConfigMap

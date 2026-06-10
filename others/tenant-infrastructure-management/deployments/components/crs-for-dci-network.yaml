@@ -1,0 +1,17 @@
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-for-dci-network
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  strategy: Reconcile
+  clusterSelector:
+    matchLabels:
+      network: enabled
+  resources:
+    - name: nic-cluster-policy-config
+      kind: ConfigMap
+    - name: sriov-cni-daemonset-config
+      kind: ConfigMap
+    - name: sriov-device-settings-config
+      kind: ConfigMap

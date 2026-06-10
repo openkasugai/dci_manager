@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vector-sidecar-config
+  namespace: dci
+data:
+  vector.toml: |
+    [sources.http_client]
+    type = "http_client"
+    endpoint = "http://localhost:5000/state"
+    method = "GET"
+    request_headers = { Accept = "application/json" }
+    scrape_interval_secs = 10
+    decoding.codec = "json"
+
+    [transforms.transform_resource]
+    type = "remap"
+    inputs = ["http_client"]
+    source = '''
+    .metadata = {
+      "uid": get_env_var!("POD_UID"),
+      "name": get_env_var!("POD_NAME"),
+      "namespace": get_env_var!("POD_NAMESPACE")
+    }
+    .spec = {
+      "type": get_env_var!("POD_APP_LABEL")
+    }
+    if .spec.type == "computation" {
+      .status = {
+        "computationAppStatus": {
+          "appState": .appState,
+          "operationState": .operationState,
+          "processingTotal": .processingTotal
+        }
+      }
+    } else if .spec.type == "connection" {
+      .status = {
+        "connectionAppStatus": {
+          "appState": .appState,
+          "operationState": .operationState,
+          "processingTotal": .processingTotal
+        }
+      }
+    }
+    del(.appState)
+    del(.operationState)
+    del(.processingTotal)
+    del(.message)
+    del(.source_type)
+    del(.timestamp)
+    '''
+
+    [transforms.route_by_type]
+    type = "route"
+    inputs = ["transform_resource"]
+    route.computation = '.spec.type == "computation"'
+    route.connection = '.spec.type == "connection"'
+
+    [transforms.parsing_prometheus]
+    type = "remap"
+    inputs = ["http_client"]
+    source = '''
+    .pod_uid = get_env_var!("POD_UID")
+    .pod_name = get_env_var!("POD_NAME")
+    .pod_namespace = get_env_var!("POD_NAMESPACE")
+    .app_type = get_env_var!("POD_APP_LABEL")
+    '''
+    [transforms.log2metric_prometheus]
+    type = "log_to_metric"
+    inputs = ["parsing_prometheus"]
+
+      [[transforms.log2metric_prometheus.metrics]]
+      type = "gauge"
+      field = "processingTotal"
+      name = "processing_total"
+      tags.pod_uid = "{{pod_uid}}"
+      tags.pod = "{{pod_name}}"
+      tags.namespace = "{{pod_namespace}}"
+      tags.app_type = "{{app_type}}"
+
+    [sinks.webhook_computation]
+    type = "http"
+    inputs = ["route_by_type.computation"]
+    uri = "http://dci-app-state-webhook-eventsource-svc.argo-events.svc.cluster.local:12000/computation"
+    method = "post"
+    encoding.codec = "json"
+    request.headers = { "Content-Type" = "application/json" }
+    framing.method = "newline_delimited"
+
+    [sinks.webhook_connection]
+    type = "http"
+    inputs = ["route_by_type.connection"]
+    uri = "http://dci-app-state-webhook-eventsource-svc.argo-events.svc.cluster.local:12000/connection"
+    method = "post"
+    encoding.codec = "json"
+    request.headers = { "Content-Type" = "application/json" }
+    framing.method = "newline_delimited"
+
+    [sinks.sink_prometheus]
+    type = "prometheus_exporter"
+    inputs = ["log2metric_prometheus"]
+    address = "0.0.0.0:9588"
+    default_namespace = "dci_app"

@@ -1,0 +1,35 @@
+##─ 基本設定 ───────────────────────────#
+-D
+-b 16384
+--backlog_wait_time 60000
+-f 1
+
+##─ SSH / 認証系の監視 ────────────────#
+
+# SSHDのexec呼び出し（ログイン試行(rootのみ)）
+-a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/sshd -F auid>=1000 -F auid!=-1 -k ssh_exec
+
+##─ 特権コマンド・ファイル変更監視 ───────#
+
+# sudo/su実行
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/sudo -F euid=0 -k sudo_exec
+-a always,exit -F arch=b64 -S execve -F exe=/usr/bin/su -F euid=0 -k su_exec
+
+# パスワード・シャドウファイルの監視
+-a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/passwd -k passwd_changes
+-a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/shadow -k shadow_changes
+-a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/group -k group_changes
+
+# setuid/setgid呼び出しの監視
+-a always,exit -F arch=b64 -S setuid,setgid,setresuid,setresgid,setfsuid,setfsgid -F auid>=1000 -F auid!=-1 -k priv_change
+
+##─ root実行 ───────#
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k root_cmd
+
+##─ 権限変更 ───────#
+# ユーザの権限昇格
+-a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers -k sudo
+-a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers.d -k sudo
+
+##─ カーネル操作（致命的）───────#
+-a always,exit -F arch=b64 -S init_module,delete_module -k kernel_module

@@ -1,0 +1,266 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nvidia-gpu-operator-config
+  namespace: ${TENANT_NAMESPACE}
+data:
+  nvidia-gpu-operator-namespace.yaml: |
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: gpu-operator
+  nvidia-gpu-operator-serviceaccount.yaml: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: nvidia-gpu-operator-service-account
+      namespace: gpu-operator
+  nvidia-gpu-operator-clusterrolebinding.yaml: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: nvidia-gpu-operator--bind
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cluster-admin
+    subjects:
+      - kind: ServiceAccount
+        name: nvidia-gpu-operator-service-account
+        namespace: gpu-operator
+  nvidia-driver-custom-kernel-module-config.ymal: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: kernel-module-params
+      namespace: gpu-operator
+    data:
+      nvidia-uvm.conf: |
+        uvm_disable_hmm=1
+  gpu-operator-values-config.yaml: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: gpu-operator-values-config
+      namespace: gpu-operator
+    data:
+      gpu-operator-values-patch.yaml: |
+        driver:
+          repository: nvcr.io/nvidia
+          image: driver
+          version: 580.105.08
+          rdma:
+            enabled: true
+          kernelModuleConfig:
+            name: "kernel-module-params"
+        toolkit:
+          version: v1.18.1
+        devicePlugin:
+          enabled: "false"
+        dcgmExporter:
+          repository: ${K8S_NODE_IP_ADDRESS}:30003/offerings
+          image: dcgm-exporter
+          version: 4.4.2-4.7.0-corefix
+          env:
+            - name: DCGM_EXPORTER_KUBERNETES
+              value: "true"
+            - name: DCGM_EXPORTER_LISTEN
+              value: :9400
+            - name: KUBERNETES_ENABLE_DRA
+              value: "true"
+          config:
+            name: custom-dcgm-exporter-metrics
+            create: true
+            data: |-
+              # Format
+              # If line starts with a '#' it is considered a comment
+              # DCGM FIELD, Prometheus metric type, help message
+              # Clocks
+              DCGM_FI_DEV_SM_CLOCK,  gauge, SM clock frequency (in MHz).
+              DCGM_FI_DEV_MEM_CLOCK, gauge, Memory clock frequency (in MHz).
+              # Temperature
+              DCGM_FI_DEV_MEMORY_TEMP, gauge, Memory temperature (in C).
+              DCGM_FI_DEV_GPU_TEMP,    gauge, GPU temperature (in C).
+              # Power
+              DCGM_FI_DEV_POWER_USAGE,              gauge, Power draw (in W).
+              DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION, counter, Total energy consumption since boot (in mJ).
+              # PCIE
+              # DCGM_FI_PROF_PCIE_TX_BYTES,  counter, Total number of bytes transmitted through PCIe TX via NVML.
+              # DCGM_FI_PROF_PCIE_RX_BYTES,  counter, Total number of bytes received through PCIe RX via NVML.
+              DCGM_FI_DEV_PCIE_REPLAY_COUNTER, counter, Total number of PCIe retries.
+              # Utilization (the sample period varies depending on the product)
+              DCGM_FI_DEV_GPU_UTIL,      gauge, GPU utilization (in %).
+              DCGM_FI_DEV_MEM_COPY_UTIL, gauge, Memory utilization (in %).
+              DCGM_FI_DEV_ENC_UTIL,      gauge, Encoder utilization (in %).
+              DCGM_FI_DEV_DEC_UTIL ,     gauge, Decoder utilization (in %).
+              # Errors and violations
+              DCGM_FI_DEV_XID_ERRORS,              gauge,   Value of the last XID error encountered.
+              # DCGM_FI_DEV_POWER_VIOLATION,       counter, Throttling duration due to power constraints (in us).
+              # DCGM_FI_DEV_THERMAL_VIOLATION,     counter, Throttling duration due to thermal constraints (in us).
+              # DCGM_FI_DEV_SYNC_BOOST_VIOLATION,  counter, Throttling duration due to sync-boost constraints (in us).
+              # DCGM_FI_DEV_BOARD_LIMIT_VIOLATION, counter, Throttling duration due to board limit constraints (in us).
+              # DCGM_FI_DEV_LOW_UTIL_VIOLATION,    counter, Throttling duration due to low utilization (in us).
+              # DCGM_FI_DEV_RELIABILITY_VIOLATION, counter, Throttling duration due to reliability constraints (in us).
+              # Memory usage
+              DCGM_FI_DEV_FB_FREE, gauge, Framebuffer memory free (in MiB).
+              DCGM_FI_DEV_FB_USED, gauge, Framebuffer memory used (in MiB).
+              DCGM_FI_DEV_FB_RESERVED, gauge, Framebuffer memory reserved (in MiB).
+              DCGM_FI_DEV_FB_TOTAL, gauge, Framebuffer memory reserved (in MiB).
+              # ECC
+              # DCGM_FI_DEV_ECC_SBE_VOL_TOTAL, counter, Total number of single-bit volatile ECC errors.
+              DCGM_FI_DEV_ECC_DBE_VOL_TOTAL, counter, Total number of double-bit volatile ECC errors.
+              # DCGM_FI_DEV_ECC_SBE_AGG_TOTAL, counter, Total number of single-bit persistent ECC errors.
+              # DCGM_FI_DEV_ECC_DBE_AGG_TOTAL, counter, Total number of double-bit persistent ECC errors.
+              # Retired pages
+              # DCGM_FI_DEV_RETIRED_SBE,     counter, Total number of retired pages due to single-bit errors.
+              # DCGM_FI_DEV_RETIRED_DBE,     counter, Total number of retired pages due to double-bit errors.
+              # DCGM_FI_DEV_RETIRED_PENDING, counter, Total number of pages pending retirement.
+              # MIG mode
+              DCGM_FI_DEV_MIG_MODE, gauge, MIG mode (0=Disabled 1=Enabled)
+              # NVLink
+              # DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_COUNT_TOTAL, counter, Total number of NVLink flow-control CRC errors.
+              # DCGM_FI_DEV_NVLINK_CRC_DATA_ERROR_COUNT_TOTAL, counter, Total number of NVLink data CRC errors.
+              # DCGM_FI_DEV_NVLINK_REPLAY_ERROR_COUNT_TOTAL,   counter, Total number of NVLink retries.
+              # DCGM_FI_DEV_NVLINK_RECOVERY_ERROR_COUNT_TOTAL, counter, Total number of NVLink recovery errors.
+              DCGM_FI_DEV_NVLINK_BANDWIDTH_TOTAL,            counter, Total number of NVLink bandwidth counters for all lanes.
+              # DCGM_FI_DEV_NVLINK_BANDWIDTH_L0,               counter, The number of bytes of active NVLink rx or tx data including both header and payload.
+              # VGPU License status
+              DCGM_FI_DEV_VGPU_LICENSE_STATUS, gauge, vGPU License status
+              # Remapped rows
+              DCGM_FI_DEV_UNCORRECTABLE_REMAPPED_ROWS, counter, Number of remapped rows for uncorrectable errors
+              DCGM_FI_DEV_CORRECTABLE_REMAPPED_ROWS,   counter, Number of remapped rows for correctable errors
+              DCGM_FI_DEV_ROW_REMAP_FAILURE,           gauge,   Whether remapping of rows has failed
+              # Static configuration information. These appear as labels on the other metrics
+              DCGM_FI_DRIVER_VERSION,        label, Driver Version
+              # DCGM_FI_NVML_VERSION,          label, NVML Version
+              # DCGM_FI_DEV_BRAND,             label, Device Brand
+              # DCGM_FI_DEV_SERIAL,            label, Device Serial Number
+              # DCGM_FI_DEV_OEM_INFOROM_VER,   label, OEM inforom version
+              # DCGM_FI_DEV_ECC_INFOROM_VER,   label, ECC inforom version
+              # DCGM_FI_DEV_POWER_INFOROM_VER, label, Power management object inforom version
+              # DCGM_FI_DEV_INFOROM_IMAGE_VER, label, Inforom image version
+              # DCGM_FI_DEV_VBIOS_VERSION,     label, VBIOS version of the device
+              # Datacenter Profiling (DCP) metrics
+              # NOTE: supported on Nvidia datacenter Volta GPUs and newer
+              DCGM_FI_PROF_GR_ENGINE_ACTIVE,   gauge, Ratio of time the graphics engine is active.
+              DCGM_FI_PROF_SM_ACTIVE,          gauge, The ratio of cycles an SM has at least 1 warp assigned.
+              # DCGM_FI_PROF_SM_OCCUPANCY,       gauge, The ratio of number of warps resident on an SM.
+              DCGM_FI_PROF_PIPE_TENSOR_ACTIVE, gauge, Ratio of cycles the tensor (HMMA) pipe is active.
+              DCGM_FI_PROF_DRAM_ACTIVE,        gauge, Ratio of cycles the device memory interface is active sending or receiving data.
+              # DCGM_FI_PROF_PIPE_FP64_ACTIVE,   gauge, Ratio of cycles the fp64 pipes are active.
+              # DCGM_FI_PROF_PIPE_FP32_ACTIVE,   gauge, Ratio of cycles the fp32 pipes are active.
+              # DCGM_FI_PROF_PIPE_FP16_ACTIVE,   gauge, Ratio of cycles the fp16 pipes are active.
+              DCGM_FI_PROF_PCIE_TX_BYTES,      gauge, The rate of data transmitted over the PCIe bus - including both protocol headers and data payloads - in bytes per second.
+              DCGM_FI_PROF_PCIE_RX_BYTES,      gauge, The rate of data received over the PCIe bus - including both protocol headers and data payloads - in bytes per second.
+        gfd:
+          enabled: "true"
+          repository: nvcr.io/nvidia
+          image: k8s-device-plugin
+          version: v0.18.0
+        mig:
+          strategy: mixed
+        migManager:
+          enabled: "true"
+          repository: nvcr.io/nvidia/cloud-native
+          image: k8s-mig-manager
+          version: v0.13.0
+          imagePullPolicy: IfNotPresent
+          imagePullSecrets: []
+          env: []
+          resources: {}
+          # MIG configuration
+          # Use "name" to either point to an existing ConfigMap or to create a new one with a list of configurations(i.e with create=true).
+          # Use "data" to build an integrated ConfigMap from a set of configurations as
+          # part of this helm chart. An example of setting "data" might be:
+          config:
+            name: custom-mig-parted-configs
+            default: "all-disabled"
+            create: true
+            data:
+              config.yaml: |-
+                version: v1
+                mig-configs:
+                  all-disabled:
+                    - devices: all
+                      mig-enabled: false
+        
+                  all-min-slice:
+                    # NVIDIA RTX PRO 6000 Blackwell Server Edition
+                    - device-filter: ["0x2BB510DE"]
+                      devices: all
+                      mig-enabled: true
+                      mig-devices:
+                        "1g.24gb": 4
+        
+                    # H100-80GB(PCIe), A100-80GB(PCIe)
+                    - device-filter: ["0x233110DE", "0x20B510DE"]
+                      devices: all
+                      mig-enabled: true
+                      mig-devices:
+                        "1g.10gb": 7
+        
+                    # H100 NVL
+                    - device-filter: ["0x232110DE"]
+                      devices: all
+                      mig-enabled: true
+                      mig-devices:
+                        "1g.12gb": 7
+        
+                    #  A100-40GB(PCIe)
+                    - device-filter: ["0x20B110DE"]
+                      devices: all
+                      mig-enabled: true
+                      mig-devices:
+                        "1g.10gb": 4
+        
+          gpuClientsConfig:
+            name: ""
+  nvidia-gpu-operator-job.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: nvidia-gpu-operator-job
+      namespace: gpu-operator
+    spec:
+      template:
+        spec:
+          serviceAccountName: nvidia-gpu-operator-service-account
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+          containers:
+          - name: nvidia-gpu-operator-install-container
+            image: docker.io/alpine/k8s:1.34.1
+            command: ["/bin/sh","-c"]
+            args: ["
+            export K8S_NODE_IP_ADDRESS=`kubectl get pods -n kube-system | grep kube-vip | awk '{print $1}' | head -n 1 | xargs -I {} kubectl get pod {} -n kube-system -o jsonpath='{.spec.containers[0].env[?(@.name==\"vip_address\")].value}'` && \
+            envsubst < /script/patch/gpu-operator-values-patch.yaml > /work/gpu-operator-values.yaml && \
+            helm repo add nvidia https://helm.ngc.nvidia.com/nvidia && \
+            helm repo update && \
+            helm install --wait --generate-name -n gpu-operator nvidia/gpu-operator --version=v25.10.0 -f /work/gpu-operator-values.yaml"
+            ]
+            volumeMounts:
+              - name: script-dir
+                mountPath: /script
+              - name: script-volume
+                mountPath: /script/patch
+              - name: patch-work
+                mountPath: /work
+          volumes:
+            - name: script-volume
+              configMap:
+                name: gpu-operator-values-config
+                items:
+                  - key: gpu-operator-values-patch.yaml
+                    path: gpu-operator-values-patch.yaml
+                    mode: 0600
+            - name: script-dir
+              emptyDir: {}
+            - name: patch-work
+              emptyDir: {}
+          restartPolicy: Never
+      ttlSecondsAfterFinished: 300
+

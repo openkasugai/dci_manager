@@ -1,0 +1,198 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: dcimachinetemplates.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    kind: DCIMachineTemplate
+    listKind: DCIMachineTemplateList
+    plural: dcimachinetemplates
+    singular: dcimachinetemplate
+  scope: Namespaced
+  versions:
+  - name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: DCIMachineTemplate is the Schema for the dcimachinetemplates
+          API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: DCIMachineTemplateSpec defines the desired state of DCIMachineTemplate.
+            properties:
+              template:
+                properties:
+                  spec:
+                    description: DCIMachineSpec defines the desired state of DCIMachine.
+                    properties:
+                      location:
+                        maxLength: 32
+                        minLength: 1
+                        type: string
+                        x-kubernetes-validations:
+                        - message: '`location` may not be modified after creation.'
+                          rule: self == oldSelf
+                      providerID:
+                        type: string
+                      serverSpec:
+                        description: ServerSpec defines the specification of the server.
+                        properties:
+                          gpu:
+                            description: Requested GPU information.
+                            properties:
+                              assignments:
+                                description: Assignments is the list of GPU assignments.
+                                items:
+                                  properties:
+                                    uuid:
+                                      description: UUID is the UUID of GPU.
+                                      type: string
+                                  required:
+                                  - uuid
+                                  type: object
+                                type: array
+                                x-kubernetes-list-map-keys:
+                                - uuid
+                                x-kubernetes-list-type: map
+                              model:
+                                description: Model is the model name of GPU.(e.g,
+                                  A100, H100,...)
+                                type: string
+                              num:
+                                description: Num is the number of GPUs.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            required:
+                            - model
+                            - num
+                            type: object
+                            x-kubernetes-validations:
+                            - message: serverSpec.gpu.model field is immutable
+                              rule: self.model == oldSelf.model
+                          minCPU:
+                            description: Requested minimum CPU core num.
+                            format: int32
+                            maximum: 99999
+                            minimum: 1
+                            type: integer
+                            x-kubernetes-validations:
+                            - message: serverSpec.minCPU field is immutable
+                              rule: self == oldSelf
+                          minMemory:
+                            description: Requested minimum memory size (in MB).
+                            format: int32
+                            maximum: 99999999
+                            minimum: 1
+                            type: integer
+                            x-kubernetes-validations:
+                            - message: serverSpec.minMemory field is immutable
+                              rule: self == oldSelf
+                          minStorage:
+                            description: Requested minimum storage size (in GB).
+                            format: int32
+                            maximum: 960
+                            minimum: 1
+                            type: integer
+                            x-kubernetes-validations:
+                            - message: serverSpec.minStorage field is immutable
+                              rule: self == oldSelf
+                          nic:
+                            description: Requested NIC information.
+                            properties:
+                              model:
+                                description: Model is the model name of NIC.(e.g,
+                                  MT2892,...)
+                                type: string
+                              num:
+                                description: Num is the number of NICs.
+                                format: int32
+                                maximum: 1
+                                minimum: 1
+                                type: integer
+                            required:
+                            - model
+                            - num
+                            type: object
+                            x-kubernetes-validations:
+                            - message: serverSpec.nic field is immutable
+                              rule: self == oldSelf
+                          os:
+                            description: Requested OS type.
+                            properties:
+                              distribution:
+                                description: Distribution is the name of OS distribution.(e.g,
+                                  rhel, ubuntu,...)
+                                type: string
+                              version:
+                                description: Version is the version of OS.(e.g, 9.5,
+                                  24.04,...)
+                                type: string
+                            required:
+                            - distribution
+                            - version
+                            type: object
+                            x-kubernetes-validations:
+                            - message: serverSpec.os field is immutable
+                              rule: self == oldSelf
+                          type:
+                            description: Requested server type.
+                            enum:
+                            - ComposedServer
+                            - COTSServer
+                            - VM
+                            - ComposedServerOrCOTSServer
+                            type: string
+                            x-kubernetes-validations:
+                            - message: serverSpec.type field is immutable
+                              rule: self == oldSelf
+                        required:
+                        - type
+                        type: object
+                        x-kubernetes-validations:
+                        - message: minCPU must be specified and greater than 0 when
+                            serverSpec.type is 'VM'
+                          rule: self.type != 'VM' || self.minCPU > 0
+                        - message: minMemory must be specified and greater than 0
+                            when serverSpec.type is 'VM'
+                          rule: self.type != 'VM' || self.minMemory > 0
+                        - message: minStorage must be specified and greater than 0
+                            when serverSpec.type is 'VM'
+                          rule: self.type != 'VM' || self.minStorage > 0
+                    required:
+                    - serverSpec
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+            x-kubernetes-validations:
+            - message: '`template` may not be modified after creation.'
+              rule: self == oldSelf
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

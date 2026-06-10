@@ -1,0 +1,63 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+# Metadata:軽量.後から誰が何をしたかを把握可能
+# Request:実際の操作内容を追跡したい時に使用
+# RequestResponse: デバッグや証跡確認, セキュリティ監査で完全追跡したい時
+- level: Metadata
+  users:
+    - kubernetes-admin
+- level: None
+  userGroups:
+    - system:serviceaccounts:kube-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:capi-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:caaph-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:cnpg-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:capi-kubeadm-control-plane-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:capi-kubeadm-bootstrap-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:capdci-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:cert-manager
+- level: None
+  userGroups:
+    - system:serviceaccounts:resource-pool-manager-system
+- level: None
+  userGroups:
+    - system:serviceaccounts:database
+- level: None
+  userGroups:
+    - system:serviceaccounts:harbor
+- level: None
+  userGroups:
+    - system:serviceaccounts:nfs-provisioner
+- level: None
+  userGroups:
+    - system:serviceaccounts:nginx-gateway
+- level: None
+  userGroups:
+    - system:serviceaccounts:prometheus
+- level: None
+  userGroups:
+    - system:serviceaccounts:loki
+- level: None
+  userGroups:
+    - system:serviceaccounts:vector
+- level: None
+  userGroups:
+    - system:serviceaccounts:velero
+- level: Metadata
+  userGroups:
+    - system:serviceaccounts

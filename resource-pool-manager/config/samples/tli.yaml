@@ -1,0 +1,16 @@
+apiVersion: example.com/v1
+kind: TenantLogicalInfra
+metadata:
+  name: my-cluster
+  namespace: default
+spec:
+  logicalNetwork:
+    managed:
+      cidrBlock: 172.31.10.0/24
+      vlanID: 10
+    cni:
+      cidrBlock: 172.31.11.0/24
+      vlanID: 11
+    appData:
+      cidrBlock: 172.31.40.0/24
+      vlanID: 12

@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: ota-aggregator-01
+  namespace: dci
+  labels:
+    app.kubernetes.io/name: ota-aggregator-01
+spec:
+  selector:
+    app.kubernetes.io/name: ota-aggregator-01
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 80
+  type: ClusterIP

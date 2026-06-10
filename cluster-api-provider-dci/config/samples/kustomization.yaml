@@ -1,0 +1,6 @@
+## Append samples of your project ##
+resources:
+- v1beta2_dcimachine.yaml
+- v1beta2_dcimachinetemplate.yaml
+- v1beta2_dcicluster.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples

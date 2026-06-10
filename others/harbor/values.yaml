@@ -1,0 +1,94 @@
+expose:
+  type: nodePort
+  tls:
+    enabled: true
+    certSource: auto
+    auto:
+      commonName: 10.38.119.138 #kube-vip IP *Modify configuration values according to the environment
+  nodePort:
+    name: harbor
+    ports:
+      http:
+        port: 80
+        nodePort: 30002
+      https:
+        port: 443
+        nodePort: 30003
+externalURL: https://10.38.119.138:30003 #kube-vip IP *Modify configuration values according to the environment
+persistence:
+  enabled: true
+  persistentVolumeClaim:
+    registry:
+      storageClass: nfs-client
+      accessMode: ReadWriteOnce
+    jobservice:
+      jobLog:
+        storageClass: nfs-client
+        accessMode: ReadWriteOnce
+    database:
+      storageClass: nfs-client
+      accessMode: ReadWriteOnce
+    redis:
+      storageClass: nfs-client
+      accessMode: ReadWriteOnce
+    trivy:
+      storageClass: nfs-client
+      accessMode: ReadWriteOnce
+
+nginx:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+core:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+portal:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+jobservice:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+registry:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+trivy:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+database:
+  internal:
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        effect: NoSchedule
+
+redis:
+  internal:
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        effect: NoSchedule

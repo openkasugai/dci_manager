@@ -1,0 +1,13 @@
+[Unit]
+Description=Create Virtual Functions
+After=kubelet.service network.target
+Requires=kubelet.service network.target
+
+[Service]
+Type=oneshot
+ExecStart=/root/vf_create_and_start_mst.sh
+User=root
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

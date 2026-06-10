@@ -1,0 +1,34 @@
+# The same content is in config/rbac but kept here too
+# because the prefix for resource name defined in kustomization.yaml may differ.
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/name: alert-receiver
+    app.kubernetes.io/managed-by: kustomize
+  name: alert-receiver-role
+rules:
+- apiGroups:
+  - example.com
+  resources:
+  - machinealerts
+  - devicealerts
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - example.com
+  resources:
+  - machinealerts/status
+  - devicealerts/status
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get

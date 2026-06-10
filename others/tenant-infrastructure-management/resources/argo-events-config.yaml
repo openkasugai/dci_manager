@@ -1,0 +1,370 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argo-events-config
+  namespace: ${TENANT_NAMESPACE}
+data:
+  argo-events-serviceaccount.yaml: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: argo-events-service-account
+      namespace: argo-events
+  argo-events-clusterrolebinding.yaml: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: argo-events-bind
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cluster-admin
+    subjects:
+      - kind: ServiceAccount
+        name: argo-events-service-account
+        namespace: argo-events
+  argo-events-config.yaml: |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: argo-events-config
+      namespace: argo-events
+    data:
+      event-source-vector.yaml: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: EventSource
+        metadata:
+          name: vector-webhook
+          namespace: argo-events
+        spec:
+          replicas: 3
+          template:
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                effect: "NoSchedule"
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      labelSelector:
+                        matchLabels:
+                          eventsource-name: vector-webhook
+                      topologyKey: kubernetes.io/hostname
+            container:
+              env:
+                - name: LOG_LEVEL
+                  namespace: debug
+          service:
+            ports:
+              - port: 12001
+                targetPort: 12001
+          webhook:
+            vector-temporal-trigger:
+              method: POST
+              endpoint: "/vector-temporal-trigger"
+              port: "12001"
+      event-source-alertmanager.yaml: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: EventSource
+        metadata:
+          name: alertmanager-webhook
+          namespace: argo-events
+        spec:
+          replicas: 3
+          template:
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                effect: "NoSchedule"
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      labelSelector:
+                        matchLabels:
+                          eventsource-name: alertmanager-webhook
+                      topologyKey: kubernetes.io/hostname
+            container:
+              env:
+                - name: LOG_LEVEL
+                  namespace: debug
+          service:
+            ports:
+              - port: 12002
+                targetPort: 12002
+          webhook:
+            alertmanager-temporal-trigger:
+              method: POST
+              endpoint: "/alertmanager-temporal-trigger"
+              port: "12002"
+      eventbus.yaml: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: EventBus
+        metadata:
+          name: default
+          namespace: argo-events
+        spec:
+          jetstream:
+            version: latest
+            replicas: 3
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                effect: "NoSchedule"
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      labelSelector:
+                        matchLabels:
+                          controller: eventbus-controller
+                          eventbus-name: default
+                      topologyKey: kubernetes.io/hostname
+            persistence:
+              storageClassName: nfs-client
+              accessMode: ReadWriteOnce
+              volumeSize: 10Gi
+            streamConfig: |
+              maxAge: 72h
+              replicas: 3
+              maxBytes: 1GB
+              maxMsgs: 1000000
+      service-account_argo-events.yaml: |
+        apiVersion: v1
+        kind: ServiceAccount
+        metadata:
+          name: argo-events-sa
+          namespace: argo-events
+        ---
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        metadata:
+          name: argo-events-job-creator
+        rules:
+        - apiGroups: ["batch"]
+          resources: ["jobs"]
+          verbs: ["create", "get", "list", "watch", "delete"]
+        - apiGroups: ["apps"]
+          resources: ["deployments"]
+          verbs: ["create", "get", "list", "watch", "update", "patch"]
+        ---
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata:
+          name: argo-events-job-creator-binding
+        subjects:
+        - kind: ServiceAccount
+          name: argo-events-sa
+          namespace: argo-events
+        roleRef:
+          kind: ClusterRole
+          name: argo-events-job-creator
+          apiGroup: rbac.authorization.k8s.io
+      temporal-signal-sensor_vector.yaml: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: Sensor
+        metadata:
+          name: vector-temporal-signal-sensor
+          namespace: argo-events
+        spec:
+          replicas: 3
+          template:
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                effect: "NoSchedule"
+            serviceAccountName: argo-events-sa
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      labelSelector:
+                        matchLabels:
+                          sensor-name: vector-temporal-signal-sensor
+                      topologyKey: kubernetes.io/hostname
+          dependencies:
+            - name: vector-event-dependency
+              eventSourceName: vector-webhook
+              eventName: vector-temporal-trigger
+          triggers:
+            - template:
+                name: send-temporal-signal-vector-trigger
+                http:
+                  url: http://temporal-gateway.temporal.svc.cluster.local:8080/vector-signal
+                  payload:
+                    - src:
+                        dependencyName: vector-event-dependency
+                        dataKey: body
+                      dest: metadata
+                  method: POST
+                  headers:
+                    Content-Type: application/json
+      temporal-signal-sensor_alertmanager.yaml: |
+        apiVersion: argoproj.io/v1alpha1
+        kind: Sensor
+        metadata:
+          name: alertmanager-temporal-signal-sensor
+          namespace: argo-events
+        spec:
+          replicas: 3
+          template:
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+              - key: "node-role.kubernetes.io/control-plane"
+                effect: "NoSchedule"
+            serviceAccountName: argo-events-sa
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      labelSelector:
+                        matchLabels:
+                          sensor-name: alertmanager-temporal-signal-sensor
+                      topologyKey: kubernetes.io/hostname
+          dependencies:
+            - name: alertmanager-event-dependency
+              eventSourceName: alertmanager-webhook
+              eventName: alertmanager-temporal-trigger
+          triggers:
+            - template:
+                name: send-temporal-signal-alertmanager-trigger
+                http:
+                  url: http://temporal-gateway.temporal.svc.cluster.local:8080/alertmanager-signal
+                  payload:
+                    - src:
+                        dependencyName: alertmanager-event-dependency
+                        dataKey: body
+                      dest: metadata
+                  method: POST
+                  headers:
+                    Content-Type: application/json
+      deploy_argo-events_resource.sh: |
+        #!/bin/bash
+        log() {
+          level="$1"; shift
+          # add timestamp
+          printf '[%s] %s %s\n' "$level" "$(date -Is)" "$*"
+        }
+
+        log INFO "Start deploy_argo-events_resource.sh"
+
+        # 1. Deploy eventbus process 
+        log INFO "Deploy statefulset eventbus-default-js"
+
+        kubectl apply -f /script/eventbus.yaml
+
+        MAX_RETRIES=10
+        RETRY_INTERVAL=60  # seconds
+        retry_count=0
+
+        log INFO "Waiting for statefulset/eventbus-default-js rollout..."
+        while [ $retry_count -lt $MAX_RETRIES ]; do
+          kubectl rollout status statefulset/eventbus-default-js \
+          -n argo-events
+
+          STATUS=$?
+
+          if [ $STATUS -eq 0 ]; then
+            log INFO "Rollout successful!"
+            break
+          fi
+
+          log INFO "StatefulSet not found or rollout not complete. Retrying..."
+          ((retry_count++))
+
+          if [ $retry_count -lt $MAX_RETRIES ]; then
+            sleep $RETRY_INTERVAL
+          fi
+        done
+
+        log INFO "statefulset/eventbus-default-js is ready."
+
+        # 2. Create Service Accounts
+        log INFO "Create serviceaccount"
+        kubectl apply -f /script/service-account_argo-events.yaml
+        
+        SERVICE_ACCOUNTS=(
+        argo-events-sa
+        )
+        
+        for SA in "${SERVICE_ACCOUNTS[@]}"; do
+          until kubectl get serviceaccount $SA -n argo-events &>/dev/null; do
+            log INFO "Waiting for serviceacount/$SA to be created..."
+            sleep 5
+          done
+          log INFO "ServiceAccount $SA is created"
+        done
+
+        log INFO "All serviceaccounts is ready."
+
+        # 3. Deploy Sensor processes
+        log INFO "Deploy Sensor processes"
+        kubectl apply -f /script/event-source-vector.yaml
+        kubectl apply -f /script/event-source-alertmanager.yaml
+        kubectl apply -f /script/temporal-signal-sensor_vector.yaml
+        kubectl apply -f /script/temporal-signal-sensor_alertmanager.yaml
+
+        log INFO "Finish deploy_argo-events_resource.sh"
+
+  argo-events-job.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: argo-events-setup-job
+      namespace: argo-events
+    spec:
+      template:
+        spec:
+          serviceAccountName: argo-events-service-account
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+          containers:
+          - name: argo-events-setup-container
+            image: docker.io/alpine/k8s:1.34.1
+            command: ["/script/deploy_argo-events_resource.sh"]
+            volumeMounts:
+              - name: script-volume
+                mountPath: /script
+          restartPolicy: Never
+          volumes:
+            - name: script-volume
+              configMap:
+                name: argo-events-config
+                items:
+                  - key: event-source-vector.yaml
+                    path: event-source-vector.yaml
+                    mode: 0600
+                  - key: event-source-alertmanager.yaml
+                    path: event-source-alertmanager.yaml
+                    mode: 0600
+                  - key: eventbus.yaml
+                    path: eventbus.yaml
+                    mode: 0600
+                  - key: service-account_argo-events.yaml
+                    path: service-account_argo-events.yaml
+                    mode: 0600
+                  - key: temporal-signal-sensor_vector.yaml
+                    path: temporal-signal-sensor_vector.yaml
+                    mode: 0600
+                  - key: temporal-signal-sensor_alertmanager.yaml
+                    path: temporal-signal-sensor_alertmanager.yaml
+                    mode: 0600
+                  - key: deploy_argo-events_resource.sh
+                    path: deploy_argo-events_resource.sh
+                    mode: 0755
+      ttlSecondsAfterFinished: 300

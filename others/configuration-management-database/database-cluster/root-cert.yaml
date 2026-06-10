@@ -1,0 +1,28 @@
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: cnpg-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cnpg-root-ca
+  namespace: database
+spec:
+  isCA: true
+  commonName: cnpg-root-ca
+  secretName: cnpg-root-ca
+  issuerRef:
+    name: cnpg-selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: cnpg-ca
+  namespace: database
+spec:
+  ca:
+    secretName: cnpg-root-ca

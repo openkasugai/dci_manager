@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-path-provisioner-config
+  namespace: default
+data:
+  local-path-provisioner-namespace.yaml: |
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: local-path-storage
+  local-path-provisioner-serviceaccount.yaml: |
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: local-path-provisioner-service-account
+      namespace: local-path-storage
+  local-path-provisioner-clusterrolebinding.yaml: |
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: local-path-provisioner-bind
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cluster-admin
+    subjects:
+      - kind: ServiceAccount
+        name: local-path-provisioner-service-account
+        namespace: local-path-storage
+  local-path-provisioner-job.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: local-path-provisioner-job
+      namespace: local-path-storage
+    spec:
+      template:
+        spec:
+          serviceAccountName: local-path-provisioner-service-account
+          containers:
+          - name: local-path-provisioner-container
+            image: docker.io/alpine/helm:4.0.4
+            command: ["/bin/sh","-c"]
+            args: ["cat /etc/resolv.conf && git clone https://github.com/rancher/local-path-provisioner.git && cd local-path-provisioner && helm install local-path-storage ./deploy/chart/local-path-provisioner --set image.repository=docker.io/rancher/local-path-provisioner --set helperImage.repository=docker.io/library/busybox --set helperImage.tag=1.31.1"]
+          restartPolicy: Never
+      ttlSecondsAfterFinished: 300

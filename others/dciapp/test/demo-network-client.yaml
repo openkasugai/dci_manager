@@ -1,0 +1,20 @@
+# Client-side network HostDevice
+#   SR-IOV (sriovDevicePlugin)
+apiVersion: mellanox.com/v1alpha1
+kind: HostDeviceNetwork
+metadata:
+   name: demo-network1
+spec:
+  networkNamespace: "default"
+  resourceName: "sriov_rdma_wb-tc05"     # Align with the NicClusterPolicy's sriovDevicePlugin.resources[].name
+  ipam: |
+    {
+      "type": "whereabouts",
+      "datastore": "kubernetes",
+      "kubernetes": {
+        "kubeconfig": "/etc/cni/net.d/whereabouts.d/whereabouts.kubeconfig"
+      },
+      "range": "192.168.0.113/28",
+      "log_file" : "/var/log/whereabouts.log",
+      "log_level" : "info"
+    }

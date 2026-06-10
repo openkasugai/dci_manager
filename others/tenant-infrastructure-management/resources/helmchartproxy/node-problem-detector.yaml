@@ -1,0 +1,27 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: node-problem-detector
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  clusterSelector:
+    matchLabels:
+      monitoring: enabled
+  repoURL: oci://ghcr.io/deliveryhero/helm-charts
+  chartName: node-problem-detector
+  releaseName: node-problem-detector
+  version: 2.4.0
+  namespace: npd
+  options:
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    image:
+      repository: registry.k8s.io/node-problem-detector/node-problem-detector
+      tag: v1.34.0
+    metrics:
+      enabled: true
+      serviceMonitor:
+        enabled: true
+        additionalLabels:
+          release: prometheus

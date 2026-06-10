@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dciapp-perftest-conn-x
+  namespace: dci
+  labels:
+    app.kubernetes.io/name: dciapp-perftest-conn-x
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  selector:
+    matchLabels:
+      app: connection
+      app.kubernetes.io/name: dciapp-perftest-conn-x
+  template:
+    metadata:
+      annotations:
+        k8s.v1.cni.cncf.io/networks: demo-network1
+      labels:
+        app: connection
+        app.kubernetes.io/name: dciapp-perftest-conn-x
+    spec:
+      serviceAccountName: app-conn-ctrl-info-mng-dci-controller-manager
+      shareProcessNamespace: true
+      containers:
+      - name: demo-app
+        image: localhost/demo-app:st-dciapp-mgmt
+        imagePullPolicy: Never
+        command: ["python3", "client.py"]
+        env:
+        - name: USE_DNS
+          value: "false"
+        securityContext:
+          capabilities:
+            add: ["NET_RAW", "IPC_LOCK"]
+        ports:
+        - containerPort: 5000
+          protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 3
+        volumeMounts:
+        - name: pod-volume-config
+          mountPath: /tmp/app-conn-control-info-manager-dci
+        resources:
+          claims:
+          - name: mig-device
+            request: mig-1g-10gb
+          requests:
+            nvidia.com/sriov_rdma_15b3: 1
+            rdma/rdma_shared_device_15b3: 1
+          limits:
+            nvidia.com/sriov_rdma_15b3: 1
+            rdma/rdma_shared_device_15b3: 1
+      initContainers:
+      - name: app-conn-control-info-manager-dci
+        image: localhost/app-conn-control-info-manager-dci:st-dciapp-mgmt
+        env:
+        - name: MY_POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: MY_POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: MAIN_CONTAINER_PROCESS_NAME
+          value: "client.py"
+        securityContext:
+          capabilities:
+            add: ["SYS_PTRACE"]
+        volumeMounts:
+        - name: pod-volume-config
+          mountPath: /tmp/app-conn-control-info-manager-dci
+        restartPolicy: Always
+      volumes:
+      - name: pod-volume-config
+        emptyDir: {}
+      resourceClaims:
+      - name: mig-device
+        resourceClaimTemplateName: mig-devices
+      nodeSelector:
+        kubernetes.io/hostname: 375239da-513b-42d6-8a17-c8250e100080.maas

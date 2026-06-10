@@ -1,0 +1,48 @@
+# example status for LogicalServer
+# to apply this status, run like below:
+# $ kubectl patch logicalserver --namespace dcirpm worker-cots --subresource=status \
+#      --type merge --patch-file <this-file>
+status:
+  state: Provisioned
+  nwInterfaces:
+  - name: eth00
+    type: Manager
+    macAddress: "52:54:00:ab:cd:00"
+    ipAddress: "192.168.1.100"
+    nwSwitchPortID: 100
+  - name: eth10
+    type: Host
+    macAddress: "52:54:00:ab:cd:10"
+    ipAddress: "192.168.1.110"
+    nwSwitchPortID: 110
+  - name: eth20
+    type: CNI
+    macAddress: "52:54:00:ab:cd:20"
+    ipAddress: "192.168.1.120"
+    nwSwitchPortID: 120
+  - name: eth30
+    type: AppData
+    macAddress: "52:54:00:ab:cd:30"
+    ipAddress: "192.168.1.130"
+    nwSwitchPortID: 130
+  serverID: "85fc75f1-7492-4dfd-ba6c-9395f6920000"
+  logicalServerID: 10001
+  maasMachineID: rx78-2
+  location: dc1
+  appliedSpec:
+    role: worker
+    type: COTSServer
+    serverSpec:
+      os:
+        distribution: rhel
+        version: "9.6"
+      cpu: 4
+      memory: 16
+      storage: 100
+      gpus:
+      - model: NVIDIA-H100-PCIE-80GB
+        num: 2
+        required: true
+      nic:
+        model: NVIDIA-CONNECTX-6-DX 
+        num: 1

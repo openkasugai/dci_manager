@@ -1,0 +1,76 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+  - update
+- apiGroups:
+  - cluster.x-k8s.io
+  resources:
+  - machines
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - example.com
+  resources:
+  - devicealerts
+  - logicalservers
+  - machinealerts
+  - tenantlogicalinfras
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - example.com
+  resources:
+  - devicealerts/finalizers
+  - logicalservers/finalizers
+  - machinealerts/finalizers
+  - tenantlogicalinfras/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - example.com
+  resources:
+  - devicealerts/status
+  - logicalservers/status
+  - machinealerts/status
+  - tenantlogicalinfras/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - dcimachines
+  verbs:
+  - get
+  - list
+  - watch

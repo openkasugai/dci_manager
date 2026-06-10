@@ -1,0 +1,16 @@
+{{- if .Values.alertReceiver.enable }}
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+  name: resource-pool-manager-alert-receiver-service
+  namespace: {{ .Release.Namespace }}
+spec:
+  ports:
+    - port: 8080
+      protocol: TCP
+      targetPort: 8080
+  selector:
+    control-plane: alert-receiver
+{{- end -}}

@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    certificate-authority-data: ${CA_CRT}
+    server: https://${SERVER_IP_ADDRESS}:${SERVER_PORT}
+  name: working-cluster
+contexts:
+- context:
+    cluster: working-cluster
+    user: tenant-manager-sa
+  name: working-cluster-context
+users:
+- name: tenant-manager-sa
+  user:
+    token: ${TOKEN}
+current-context: working-cluster-context
+preferences: {}

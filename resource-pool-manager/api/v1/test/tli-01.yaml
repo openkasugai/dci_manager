@@ -1,0 +1,25 @@
+apiVersion: example.com/v1
+kind: TenantLogicalInfra
+metadata:
+  name: my-cluster-01
+  namespace: dcirpm
+spec:
+  logicalNetwork:
+    manager:
+      cidrBlock: 10.10.10.0/24
+      vlanID: 101
+    host:
+      cidrBlock: 10.10.20.0/24
+      vlanID: 102
+    cni:
+      cidrBlock: 10.10.30.0/24
+      vlanID: 201
+    appData:
+      cidrBlock: 10.20.40.0/24
+      vlanID: 301
+  consumerRef:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+    kind: DCICluster
+    name: dci-cluster-1
+    namespace: capi-ns-1
+    uid: 85fc75f1-7492-4dfd-ba6c-9395f6929000

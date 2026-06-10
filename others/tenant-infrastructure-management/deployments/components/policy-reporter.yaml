@@ -1,0 +1,76 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: policy-reporter
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  clusterSelector:
+    matchLabels:
+      monitoring: enabled
+  repoURL: https://kyverno.github.io/policy-reporter
+  chartName: policy-reporter
+  releaseName: policy-reporter
+  version: 3.7.1
+  namespace: policy-reporter
+  options:
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    # -- Resource constraints
+    resources:
+      limits:
+        memory: 100Mi
+        cpu: 10m
+      requests:
+        memory: 75Mi
+        cpu: 5m
+    
+    target:
+      # -- enable and install TargetConfig CRD
+      crd: true
+      loki:
+        # -- Host Address
+        host: "http://loki.loki.svc.cluster.local:3100"
+        # -- List of sources which should send
+        sources: ['kyverno', 'Kyverno Event']
+    
+    # -- Node labels for pod assignment
+    # ref: https://kubernetes.io/docs/user-guide/node-selection/
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    
+    # -- Tolerations for pod assignment
+    # ref: https://kubernetes.io/docs/concepts/configuration/taint-and-toleration/
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        effect: NoSchedule
+    
+    plugin:
+      kyverno:
+        # -- (bool) Enable Kyverno Plugin
+        enabled: true
+    
+        blockReports:
+          # -- Enables he BlockReport feature
+          enabled: true
+          # -- Watches for Kyverno Events in the configured namespace
+          # leave blank to watch in all namespaces
+          eventNamespace:
+    
+        # -- Resource constraints
+        resources:
+          limits:
+            cpu: 100m
+            memory: 128Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi
+    
+        # -- Node labels for pod assignment
+        nodeSelector:
+          node-role.kubernetes.io/control-plane: ""
+    
+        # -- List of node taints to tolerate
+        tolerations:
+          - key: node-role.kubernetes.io/control-plane
+            effect: NoSchedule

@@ -1,0 +1,16 @@
+apiVersion: example.com/v1
+kind: LogicalServer
+metadata:
+  name: worker-composed-1-md-ss59w-2t7hh
+  namespace: default
+spec:
+  clusterName: my-cluster
+  location: dc1
+  serverSpec:
+    type: COTSServer
+    gpu:
+      model: H100
+      num: 2
+    nic:
+    - model: ConnectX-6 
+      num: 1

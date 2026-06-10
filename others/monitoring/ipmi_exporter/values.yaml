@@ -1,0 +1,88 @@
+image:
+  tag: "v1.10.1"
+  
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    effect: NoSchedule  
+
+modules:
+  172.18.160.16:
+    user: "dhrcdev"
+    pass: "****"
+    privilege: "admin"
+    driver: "LAN_2_0"
+    collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
+  172.18.160.55:
+    user: "dhrcdev"
+    pass: "****"
+    privilege: "admin"
+    driver: "LAN_2_0"
+    collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
+  172.18.160.59:
+    user: "dhrcdev"
+    pass: "****"
+    privilege: "admin"
+    driver: "LAN_2_0"
+    collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
+  172.18.160.60:
+    user: "dhrcdev"
+    pass: "****"
+    privilege: "admin"
+    driver: "LAN_2_0"
+    collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
+  172.18.160.202:
+    user: "dhrcdev"
+    pass: "****"
+    privilege: "admin"
+    driver: "LAN_2_0"
+    collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
+  172.18.160.203:
+    user: "dhrcdev"
+    pass: "****"
+    privilege: "admin"
+    driver: "LAN_2_0"
+    collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
+
+scrapeConfig:
+  enabled: true
+  namespace: prometheus
+  labels:
+    release: prometheus
+  mode: remote
+  metricsPath: /ipmi
+  staticConfigs:
+    - targets:
+        - 172.18.160.55
+        - 172.18.160.59
+        - 172.18.160.60
+        - 172.18.160.202
+        - 172.18.160.203	
+        - 172.18.160.16
+  relabelings:
+    - sourceLabels: [__address__]
+      separator: ;
+      regex: (.*)
+      targetLabel: __param_target
+      replacement: ${1}
+      action: replace
+    - sourceLabels: [__param_target]
+      separator: ;
+      regex: (.*)
+      targetLabel: instance
+      replacement: ${1}
+      action: replace
+    - separator: ;
+      regex: .*
+      targetLabel: __address__
+      replacement: ipmi-exporter-prometheus-ipmi-exporter.prometheus.svc.cluster.local:9290
+      action: replace
+    - sourceLabels: [__param_target]
+      separator: ;
+      regex: (.*)
+      targetLabel: __param_module
+      replacement: ${1}
+      action: replace
+

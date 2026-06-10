@@ -1,0 +1,15 @@
+apiVersion: addons.cluster.x-k8s.io/v1beta1
+kind: ClusterResourceSet
+metadata:
+  name: crs-for-dci
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  strategy: Reconcile
+  clusterSelector:
+    matchLabels:
+      dciSystem: enabled
+  resources:
+    - name: accounts-config
+      kind: ConfigMap
+    - name: gateway-api-config
+      kind: ConfigMap

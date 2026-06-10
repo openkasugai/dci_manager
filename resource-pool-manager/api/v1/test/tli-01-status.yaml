@@ -1,0 +1,19 @@
+# example status for TenantLogicalInfra
+# to apply this status, run like below:
+# $ kubectl patch tenantlogicalinfra --namespace dcirpm my-cluster-01 --subresource=status \
+#      --type merge --patch-file <this-file>
+status:
+  state: Provisioned
+  logicalNetwork:
+    manager:
+      cidrBlock: 10.10.1.0/24
+      vlanID: 101
+    host:
+      cidrBlock: 10.10.2.0/24
+      vlanID: 102
+    cni:
+      cidrBlock: 10.10.11.0/24
+      vlanID: 201
+    appData:
+      cidrBlock: 10.20.1.0/24
+      vlanID: 301

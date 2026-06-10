@@ -1,0 +1,155 @@
+role: "Agent"
+image:
+  repository: "docker.io/timberio/vector"
+  tag: "0.52.0-debian"
+tolerations:
+  - key: "node-role.kubernetes.io/control-plane"
+    operator: "Exists"
+    effect: "NoSchedule"
+  - key: "node-role.kubernetes.io/master"
+    operator: "Exists"
+    effect: "NoSchedule"
+customConfig:
+  data_dir: /vector-data-dir
+  api:
+    enabled: true
+    address: 127.0.0.1:8686
+    playground: false
+  sources:
+    kubernetes_logs:
+      type: kubernetes_logs
+    kubelet_journald:
+      type: journald
+      journal_directory: /run/log/journal
+      include_units:
+        - kubelet.service
+    syslog_file:
+      type: file
+      include:
+        - /var/log/messages
+      ignore_older: 86400
+      read_from: beginning
+      encoding:
+        charset: utf-8
+    hhchk_log:
+      type: file
+      include:
+        - /var/log/cdi_hhchk/*.log
+      ignore_older: 86400
+      read_from: beginning
+      encoding:
+        charset: utf-8
+    cpu_mem_fault_log:
+      type: file
+      include:
+        - /var/log/dci_physical_infrastructure/log/*.log
+      ignore_older: 86400
+      read_from: beginning
+      encoding:
+        charset: utf-8
+    network_equipment_log:
+      type: file
+      include:
+        - /var/log/network_sw/*.log
+      ignore_older: 86400
+      read_from: beginning
+      encoding:
+        charset: utf-8
+    auditd_logs:
+      type: file
+      include:
+        - /var/log/audit/audit.log
+      ignore_older: 86400
+      fingerprinting:
+        strategy: device_and_inode
+      read_from: beginning
+  sinks:
+    pod_loki:
+      type: loki
+      inputs:
+        - kubernetes_logs
+      labels:
+        job: "kubernetes_logs"
+        pod: '{{`{{ kubernetes.pod_name }}`}}'
+        namespace: '{{`{{ kubernetes.pod_namespace }}`}}'
+        container: '{{`{{ kubernetes.container_name }}`}}'
+        node: '{{`{{ kubernetes.pod_node_name }}`}}'
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    kubelet_loki:
+      type: loki
+      inputs:
+        - kubelet_journald
+      labels:
+        job: "kubelet_journald"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    syslog_loki:
+      type: loki
+      inputs:
+        - syslog_file
+      labels:
+        job: "syslog_file"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    hhchk_log_loki:
+      type: loki
+      inputs:
+        - hhchk_log
+      labels:
+        job: "hhchk_log"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    cpu_mem_fault_log_loki:
+      type: loki
+      inputs:
+        - cpu_mem_fault_log
+      labels:
+        job: "cpu_mem_fault_log"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    network_equipment_log_loki:
+      type: loki
+      inputs:
+        - network_equipment_log
+      labels:
+        job: "network_equipment_log"
+        host: "${VECTOR_SELF_NODE_NAME}"
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+    auditd_loki:
+      type: loki
+      inputs:
+        - auditd_logs
+      endpoint: "http://loki.loki.svc.cluster.local:3100"
+      encoding:
+        codec: json
+      labels:
+        job: "auditd_file"
+        host: "${VECTOR_SELF_NODE_NAME}"
+extraVolumes:
+  - name: run-log
+    hostPath:
+      path: /run/log/journal
+      type: Directory
+  - name: audit-log
+    hostPath:
+      path: /var/log/audit
+      type: Directory
+extraVolumeMounts:
+  - name: run-log
+    mountPath: /run/log/journal
+    readOnly: true
+  - name: audit-log
+    mountPath: /var/log/audit
+    readOnly: true
