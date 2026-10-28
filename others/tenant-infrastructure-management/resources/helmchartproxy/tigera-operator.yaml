@@ -9,15 +9,20 @@ spec:
       dciSystem: enabled
   repoURL: https://docs.tigera.io/calico/charts
   chartName: tigera-operator
-  version: v3.31.2
+  releaseName: tigera-operator
+  version: v3.32.1
   namespace: tigera-operator
   options:
-   install:
-     createNamespace: true
+    install:
+      createNamespace: true
   valuesTemplate: |
     installation:
+      controlPlaneReplicas: 2
       calicoNetwork:
         ipPools:
           - cidr: {{ index .Cluster.spec.clusterNetwork.pods.cidrBlocks 0 }}
         nodeAddressAutodetectionV4:
           kubernetes: NodeInternalIP
+    defaultFelixConfiguration:
+      enabled: true
+      usageReportingEnabled: false

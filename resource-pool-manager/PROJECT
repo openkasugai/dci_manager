@@ -6,7 +6,9 @@ domain: example.com
 layout:
 - go.kubebuilder.io/v4
 plugins:
-  helm.kubebuilder.io/v1-alpha: {}
+  helm.kubebuilder.io/v2-alpha:
+    manifests: dist/install-controller-manager.yaml
+    output: dist
 projectName: resource-pool-manager
 repo: resource-pool-manager
 resources:

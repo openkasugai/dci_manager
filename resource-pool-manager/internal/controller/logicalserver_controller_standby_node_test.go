@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -2140,6 +2126,45 @@ var _ = Describe("Standby node functionality", func() {
 						}]}`,
 				}
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
+
+				expectedRequestCardScaling := &protocdi.CardScalingRequest{
+					ProductInfo: defaultCdiProductInfo(),
+					CdiInfo:     CdiInfoForCdi1(),
+					GroupName:   "grp1",
+					MachineName: "machine1",
+					ResourceModifyRequests: []*protocdi.ResourceModifyRequests{
+						{Op: "add", ResourceName: "gpu2"},
+					},
+					ExtraParameter: defaultCdiExtraParameter(),
+				}
+				returnResponseCardScaling := &protocdi.CardScalingReply{
+					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_ACCEPT),
+				}
+				registerCdiCardScalingExpectation(ctx, cdiclient, expectedRequestCardScaling, returnResponseCardScaling)
+
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				expLS.Status.State = rpmv1.LogicalServerStateDRDecided
+				expLS.Status.AppliedSpec.SelectedCdiResource = &rpmv1.SelectedCdiResourceData{
+					GPUs: []rpmv1.CdiResourceIdentity{
+						{
+							Name:    "gpu1",
+							ResUUID: "30000000-00000000-00000000-00000001",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a12",
+						}, {
+							Name:    "gpu2",
+							ResUUID: "30000000-00000000-00000000-00000002",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a13",
+						},
+					},
+				}
+				executeReconcileAndCheckExpect(ctx, k8sClient, controllerReconciler,
+					"worker1", expLS)
+			})
+
+			By("executing reconcile loop - DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),

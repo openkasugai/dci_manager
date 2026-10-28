@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -33,7 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -1009,7 +995,7 @@ func newLogicalServerReconcilerEnvtest(k8sClient client.Client, scheme *runtime.
 		Client:                k8sClient,
 		Scheme:                scheme,
 		APIReader:             k8sManager.GetAPIReader(),
-		Recorder:              record.NewFakeRecorder(1024),
+		Recorder:              events.NewFakeRecorder(1024),
 		PhysicalInfraClients:  make(map[int32]PhysicalInfraClientsType),
 		DefaultLoc:            "dc1",
 		DefaultOSType:         rpmv1.OSType{Distribution: "rhel", Version: "9.5"},
@@ -1220,13 +1206,23 @@ func addDBErrorCallbackQueryAfter(testDB *testdb.TestDB, errorMessage error, cou
 }
 
 // dbFilterByModelType returns a filter function that checks if the GORM statement's model type matches the specified type.
+// It matches both pointer and non-pointer types to handle gorm version differences.
 func dbFilterByModelType(m any) func(*gorm.DB) bool {
 	t := reflect.TypeOf(m)
+	// Normalize to base (non-pointer) type for comparison
+	baseT := t
+	if baseT.Kind() == reflect.Ptr {
+		baseT = baseT.Elem()
+	}
 	return func(tx *gorm.DB) bool {
 		if tx.Statement == nil || tx.Statement.Model == nil {
 			return false
 		}
-		return reflect.TypeOf(tx.Statement.Model) == t
+		modelT := reflect.TypeOf(tx.Statement.Model)
+		if modelT.Kind() == reflect.Ptr {
+			modelT = modelT.Elem()
+		}
+		return modelT == baseT
 	}
 }
 
@@ -1370,6 +1366,8 @@ func deleteSecretData(ctx context.Context, k8sClient client.Client, secretName, 
 }
 
 // createTenantLogicalInfra creates a TenantLogicalInfra resource with specified network configurations
+//
+//nolint:unparam // namespace is kept for consistency
 func createTenantLogicalInfra(ctx context.Context, k8sClient client.Client, namespace, name string) error {
 	tli := &rpmv1.TenantLogicalInfra{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1392,6 +1390,8 @@ func createTenantLogicalInfra(ctx context.Context, k8sClient client.Client, name
 }
 
 // deleteTenantLogicalInfra deletes a TenantLogicalInfra resource
+//
+//nolint:unparam // namespace is kept for consistency
 func deleteTenantLogicalInfra(ctx context.Context, k8sClient client.Client, namespace, name string) error {
 	tli := &rpmv1.TenantLogicalInfra{
 		ObjectMeta: metav1.ObjectMeta{

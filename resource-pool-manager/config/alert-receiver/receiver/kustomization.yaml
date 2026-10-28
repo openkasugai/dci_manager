@@ -5,4 +5,4 @@ kind: Kustomization
 images:
 - name: alert-receiver
   newName: rpm-alert-receiver
-  newTag: 0.4.1
+  newTag: latest

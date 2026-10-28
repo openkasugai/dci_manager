@@ -1,110 +1,105 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: resource-pool-manager-controller-manager
-  namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "chart.labels" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "resource-pool-manager.name" . }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name (.Chart.Version | replace "+" "_") | quote }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
     control-plane: controller-manager
+  name: {{ include "resource-pool-manager.resourceName" (dict "suffix" "controller-manager" "context" $) }}
+  namespace: {{ .Release.Namespace }}
 spec:
-  replicas:  {{ .Values.controllerManager.replicas }}
+  replicas: {{ .Values.controllerManager.replicas }}
   selector:
     matchLabels:
-      {{- include "chart.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: {{ include "resource-pool-manager.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
       control-plane: controller-manager
   template:
     metadata:
       annotations:
         kubectl.kubernetes.io/default-container: manager
       labels:
-        {{- include "chart.labels" . | nindent 8 }}
+        app.kubernetes.io/managed-by: {{ .Release.Service }}
+        app.kubernetes.io/name: {{ include "resource-pool-manager.name" . }}
+        helm.sh/chart: {{ printf "%s-%s" .Chart.Name (.Chart.Version | replace "+" "_") | quote }}
+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
         control-plane: controller-manager
-        {{- if and .Values.controllerManager.pod .Values.controllerManager.pod.labels }}
-        {{- range $key, $value := .Values.controllerManager.pod.labels }}
-        {{ $key }}: {{ $value }}
-        {{- end }}
-        {{- end }}
     spec:
-      containers:
-        - name: manager
-          args:
-            {{- range .Values.controllerManager.container.args }}
-            - {{ . }}
-            {{- end }}
-            {{- if and .Values.metrics.enable .Values.certmanager.enable }}
-            - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
-            {{- end }}
-            - --grpc-tls={{ .Values.grpc.tls.enable }}
-          command:
-            - /manager
-          image: {{ .Values.controllerManager.container.image.repository }}:{{ .Values.controllerManager.container.image.tag }}
-          {{- if .Values.controllerManager.container.imagePullPolicy }}
-          imagePullPolicy: {{ .Values.controllerManager.container.imagePullPolicy }}
-          {{- end }}
-          {{- if .Values.controllerManager.container.env }}
-          env:
-            {{- range $key, $value := .Values.controllerManager.container.env }}
-            - name: {{ $key }}
-              value: {{ $value }}
-            {{- end }}
-          {{- end }}
-          livenessProbe:
-            {{- toYaml .Values.controllerManager.container.livenessProbe | nindent 12 }}
-          readinessProbe:
-            {{- toYaml .Values.controllerManager.container.readinessProbe | nindent 12 }}
-          {{- if .Values.webhook.enable }}
-          ports:
-            - containerPort: 9443
-              name: webhook-server
-              protocol: TCP
-          {{- end }}
-          resources:
-            {{- toYaml .Values.controllerManager.container.resources | nindent 12 }}
-          securityContext:
-            {{- toYaml .Values.controllerManager.container.securityContext | nindent 12 }}
-          {{- if or .Values.grpc.tls.enable (and .Values.certmanager.enable (or .Values.webhook.enable .Values.metrics.enable)) }}
-          volumeMounts:
-            {{- if .Values.grpc.tls.enable }}
-            - name: grpc-tls
-              mountPath: /tmp/grpc-client-tls
-              readOnly: true
-            {{- end }}
-            {{- if and .Values.webhook.enable .Values.certmanager.enable }}
-            - name: webhook-cert
-              mountPath: /tmp/k8s-webhook-server/serving-certs
-              readOnly: true
-            {{- end }}
-            {{- if and .Values.metrics.enable .Values.certmanager.enable }}
-            - name: metrics-certs
-              mountPath: /tmp/k8s-metrics-server/metrics-certs
-              readOnly: true
-            {{- end }}
-          {{- end }}
       securityContext:
-        {{- toYaml .Values.controllerManager.securityContext | nindent 8 }}
-      serviceAccountName: {{ .Values.controllerManager.serviceAccountName }}
-      terminationGracePeriodSeconds: {{ .Values.controllerManager.terminationGracePeriodSeconds }}
-      {{- if or .Values.grpc.tls.enable (and .Values.certmanager.enable (or .Values.webhook.enable .Values.metrics.enable)) }}
-      volumes:
-        {{- if .Values.grpc.tls.enable }}
-        - name: grpc-tls
-          secret:
-            secretName: grpc-client-tls
+        {{- toYaml .Values.controllerManager.podSecurityContext | nindent 8 }}
+      containers:
+      - command:
+        - /manager
+        args:
+        {{- range .Values.controllerManager.container.args }}
+        - {{ . }}
         {{- end }}
-        {{- if and .Values.webhook.enable .Values.certmanager.enable }}
-        - name: webhook-cert
-          secret:
-            secretName: webhook-server-cert
+        {{- if and .Values.metrics.enabled .Values.metrics.secure .Values.certManager.enabled }}
+        - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
         {{- end }}
-        {{- if and .Values.metrics.enable .Values.certmanager.enable }}
-        - name: metrics-certs
-          secret:
-            secretName: metrics-server-cert
+        - --grpc-tls={{ .Values.grpc.tls.enabled }}
+        image: {{ .Values.controllerManager.container.image.repository }}:{{ .Values.controllerManager.container.image.tag }}
+        imagePullPolicy: {{ .Values.controllerManager.container.imagePullPolicy }}
+        name: manager
+        {{- if .Values.webhook.enabled }}
+        ports:
+        - containerPort: 9443
+          name: webhook-server
+          protocol: TCP
         {{- end }}
-      {{- end }}
+        livenessProbe:
+          {{- toYaml .Values.controllerManager.container.livenessProbe | nindent 10 }}
+        readinessProbe:
+          {{- toYaml .Values.controllerManager.container.readinessProbe | nindent 10 }}
+        resources:
+          {{- toYaml .Values.controllerManager.container.resources | nindent 10 }}
+        securityContext:
+          {{- toYaml .Values.controllerManager.container.securityContext | nindent 10 }}
+        {{- if or .Values.grpc.tls.enabled (and .Values.certManager.enabled (or .Values.webhook.enabled (and .Values.metrics.enabled .Values.metrics.secure))) }}
+        volumeMounts:
+        {{- if .Values.grpc.tls.enabled }}
+        - mountPath: /tmp/grpc-client-tls
+          name: grpc-tls
+          readOnly: true
+        {{- end }}
+        {{- if and .Values.webhook.enabled .Values.certManager.enabled }}
+        - mountPath: /tmp/k8s-webhook-server/serving-certs
+          name: webhook-cert
+          readOnly: true
+        {{- end }}
+        {{- if and .Values.metrics.enabled .Values.metrics.secure .Values.certManager.enabled }}
+        - mountPath: /tmp/k8s-metrics-server/metrics-certs
+          name: metrics-certs
+          readOnly: true
+        {{- end }}
+        {{- end }}
       nodeSelector:
         node-role.kubernetes.io/control-plane: ""
+      serviceAccountName: {{ .Values.controllerManager.serviceAccountName }}
+      terminationGracePeriodSeconds: {{ .Values.controllerManager.terminationGracePeriodSeconds }}
       tolerations:
-      - key: "node-role.kubernetes.io/control-plane"
-        operator: "Exists"
-        effect: "NoSchedule"
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists
+      {{- if or .Values.grpc.tls.enabled (and .Values.certManager.enabled (or .Values.webhook.enabled (and .Values.metrics.enabled .Values.metrics.secure))) }}
+      volumes:
+      {{- if .Values.grpc.tls.enabled }}
+      - name: grpc-tls
+        secret:
+          secretName: grpc-client-tls
+      {{- end }}
+      {{- if and .Values.webhook.enabled .Values.certManager.enabled }}
+      - name: webhook-cert
+        secret:
+          secretName: webhook-server-cert
+      {{- end }}
+      {{- if and .Values.metrics.enabled .Values.metrics.secure .Values.certManager.enabled }}
+      - name: metrics-certs
+        secret:
+          secretName: metrics-server-cert
+      {{- end }}
+      {{- end }}

@@ -1,22 +1,9 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package v1
 
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	runtime "k8s.io/apimachinery/pkg/runtime"
 )
 
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
@@ -409,7 +396,7 @@ const (
 	AppliedServerTypeVM       AppliedServerType = "VM"
 )
 
-// +kubebuilder:validation:Enum="";Decided;Registering;Registered;Deploying;Deployed;CreatingComposedServer;CreatedComposedServer;Provisioned;PoweringOff;Standby;Detached;DRPoweringOff;DRPoweredOff;DRReconfiguring;DRReconfigured;DRPoweringOn;DRPoweredOn;DRJoining;SJJoining;PoweringOffToDelete;PoweringOnToDelete;Releasing;Released;Deleting;Deleted;DeletingComposedServer;DeletedComposedServer;DeleteFinished
+// +kubebuilder:validation:Enum="";Decided;Registering;Registered;Deploying;Deployed;CreatingComposedServer;CreatedComposedServer;Provisioned;PoweringOff;Standby;Detached;DRPoweringOff;DRPoweredOff;DRDecided;DRReconfiguring;DRReconfigured;DRPoweringOn;DRPoweredOn;DRJoining;SJJoining;PoweringOffToDelete;PoweringOnToDelete;Releasing;Released;Deleting;Deleted;DeletingComposedServer;DeletedComposedServer;DeleteFinished
 //
 //nolint:lll // ignore long line for kubebuilder validation
 type LogicalServerState string
@@ -429,6 +416,7 @@ const (
 	LogicalServerStateDetached               LogicalServerState = "Detached"
 	LogicalServerStateDRPoweringOff          LogicalServerState = "DRPoweringOff"
 	LogicalServerStateDRPoweredOff           LogicalServerState = "DRPoweredOff"
+	LogicalServerStateDRDecided              LogicalServerState = "DRDecided"
 	LogicalServerStateDRReconfiguring        LogicalServerState = "DRReconfiguring"
 	LogicalServerStateDRReconfigured         LogicalServerState = "DRReconfigured"
 	LogicalServerStateDRPoweringOn           LogicalServerState = "DRPoweringOn"
@@ -465,5 +453,8 @@ const (
 
 //nolint:gochecknoinits // automatically generated code
 func init() {
-	SchemeBuilder.Register(&LogicalServer{}, &LogicalServerList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(SchemeGroupVersion, &LogicalServer{}, &LogicalServerList{})
+		return nil
+	})
 }

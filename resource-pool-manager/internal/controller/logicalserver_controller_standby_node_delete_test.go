@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -1430,6 +1416,95 @@ var _ = Describe("Deletion in each state of standby node - Composed", func() {
 			})
 
 			By("executing reconcile loop - Standby", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				maasclient := mockmaas.NewMockMaasClient(ctrlMock)
+
+				expectedRequestPowerOn := &protomaas.PowerOnRequest{
+					ProductInfo: defaultMaasProductInfo(),
+					MaasInfo:    defaultMaasInfo(),
+					SystemId:    "1234abcd",
+				}
+				returnResponsePowerOn := &protomaas.PowerOnResponse{
+					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_ACCEPT),
+				}
+				registerPowerOnExpectation(ctx, maasclient, expectedRequestPowerOn, returnResponsePowerOn)
+
+				setMaasClient(controllerReconciler, defaultPhysicalInfraID, maasclient)
+
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStatePoweringOnToDelete)
+			})
+
+			By("executing reconcile loop - PoweringOnToDelete", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				maasclient := mockmaas.NewMockMaasClient(ctrlMock)
+
+				expectedRequestMachineShow := &protomaas.MachineShowRequest{
+					ProductInfo:    defaultMaasProductInfo(),
+					MaasInfo:       defaultMaasInfo(),
+					SystemId:       "1234abcd",
+					ExtraParameter: defaultMaasExtraParameter(),
+				}
+				returnResponseMachineShow := &protomaas.MachineShowResponse{
+					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
+					Data: `{
+						"server_id": "20000001-09af-410a-8c70-0337c1ada0d0",
+						"system_id": "1234abcd", 
+						"status_name": "Deployed",
+						"power_state": "on",
+						"ready_status": "Ready",
+						"interface_list":[{
+							"mac_address": "3a:ac:be:6d:04:ef",
+							"ip_addresses": ["10.20.1.7"],
+							"if_name": "ens1f0"
+						},{
+							"mac_address": "4a:ac:be:6d:04:ef",
+							"ip_addresses": ["10.30.1.7"],
+							"if_name": "ens2f0"
+						},{
+							"mac_address": "3a:ac:be:6d:04:ee",
+							"ip_addresses": ["20.10.1.7"],
+							"if_name": "ens3f0"
+						},{
+							"mac_address": "1a:ac:be:6d:04:01",
+							"ip_addresses": ["10.40.1.7"],
+							"if_name": "ens4f0"
+						}]}`,
+				}
+				registerMachineShowExpectation(ctx, maasclient, expectedRequestMachineShow, returnResponseMachineShow)
+
+				expectedRequestOsRelease := &protomaas.OsReleaseRequest{
+					ProductInfo:    defaultMaasProductInfo(),
+					MaasInfo:       defaultMaasInfo(),
+					SystemId:       "1234abcd",
+					ExtraParameter: defaultMaasExtraParameter(),
+				}
+				returnResponseOsRelease := &protomaas.OsReleaseResponse{
+					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
+				}
+				registerOsReleaseExpectation(ctx, maasclient, expectedRequestOsRelease, returnResponseOsRelease)
+
+				setMaasClient(controllerReconciler, defaultPhysicalInfraID, maasclient)
+
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateReleasing)
+			})
+
+			deleteComposedForStandbyNodeDelete(ctx, k8sClient, controllerReconciler, ctrlMock)
+		})
+
+		It("Delete/StandbyNode/Composed/DRDecided", func() {
+			controllerReconciler := newLogicalServerReconcilerEnvtest(
+				k8sClient, k8sClient.Scheme())
+
+			createComposedForStandbyNodeDelete(ctx, k8sClient, controllerReconciler, ctrlMock,
+				rpmv1.LogicalServerStateDRDecided)
+
+			By("remove logical server resource", func() {
+				deleteLogicalServerResource(ctx, k8sClient, "worker1")
+			})
+
+			By("executing reconcile loop - DRDecided", func() {
 				ctrlMock = gomock.NewController(GinkgoT())
 				maasclient := mockmaas.NewMockMaasClient(ctrlMock)
 
@@ -3145,6 +3220,20 @@ func createComposedForStandbyNodeDelete(ctx context.Context, k8sClient client.Cl
 				}]}`,
 		}
 		registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
+
+		setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+		executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+			"worker1", rpmv1.LogicalServerStateDRDecided)
+	})
+
+	if state == rpmv1.LogicalServerStateDRDecided {
+		return
+	}
+
+	By("executing reconcile loop - DRDecided", func() {
+		ctrlMock = gomock.NewController(GinkgoT())
+		cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
 		expectedRequestCardScaling := &protocdi.CardScalingRequest{
 			ProductInfo: defaultCdiProductInfo(),

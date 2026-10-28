@@ -1,5 +1,8 @@
+# Version of cluster-api-provider-dci
+CAPDCI_VERSION ?= latest
+
 # Image URL to use all building/pushing image targets
-IMG ?= cluster-api-provider-dci:latest
+IMG ?= localhost/cluster-api-provider-dci:latest
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -132,7 +135,7 @@ docker-build: ## Build docker image with the manager.
 
 .PHONY: buildah-build
 buildah-build: ## Build buildah image with the manager.
-	sudo buildah bud -t ${IMG} -f ./Dockerfile ..
+	buildah bud -t ${IMG} -f ./Dockerfile ..
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
@@ -155,11 +158,24 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	- $(CONTAINER_TOOL) buildx rm cluster-api-provider-dci-builder
 	rm Dockerfile.cross
 
+INSTALLER_YAML_PATH ?= dist/infrastructure-components.yaml
 .PHONY: build-installer
 build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
 	mkdir -p dist
 	cd config/manager && $(KUSTOMIZE) edit set image controller=${IMG}
-	$(KUSTOMIZE) build config/default > dist/install.yaml
+	$(KUSTOMIZE) build config/default > $(INSTALLER_YAML_PATH)
+	@echo "Adding label cluster.x-k8s.io/provider=infrastructure-capdci to all resources in $(INSTALLER_YAML_PATH)..."
+	@yq eval-all -i \
+			'(select(.metadata != null) | .metadata.labels["cluster.x-k8s.io/provider"]) = "infrastructure-capdci"' \
+			$(INSTALLER_YAML_PATH)
+
+LOCAL_REPO_PATH_VERSIONED ?= dist/infrastructure-capdci/$(CAPDCI_VERSION)
+.PHONY: build-local-repository
+build-local-repository: build-installer ## Generate a local repository for clusterctl components to support deploying with clusterctl init.
+	@echo "Building local repository for clusterctl components..."
+	mkdir -p $(LOCAL_REPO_PATH_VERSIONED)
+	cp -f metadata.yaml $(INSTALLER_YAML_PATH) templates/cluster-template*.yaml $(LOCAL_REPO_PATH_VERSIONED)
+	@echo "Local repository for clusterctl components built successfully at $(LOCAL_REPO_PATH_VERSIONED)"
 
 # Generate all Kubernetes resources and related code (CRDs, DeepCopy, Helm chart) at once
 .PHONY: generate-resources
@@ -298,9 +314,3 @@ $(MOCK_FILE_CLUSTERCACHE): | $(MOCK_DIR)
 mockgen-clean: ## Clean up generated mock files.
 	@rm -f $(MOCK_FILES)
 	@rmdir --ignore-fail-on-non-empty $(MOCK_DIR)
-
-## create helm chart to dist/chart
-PATH_CREATE_HELM_SCRIPT ?= $(shell pwd)/helm/create-helm.sh
-.PHONY: helmchart
-helmchart: $(PATH_CREATE_HELM_SCRIPT)
-	$<

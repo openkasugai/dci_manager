@@ -46,7 +46,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: app-conn-info-maker-dci-install-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/bin/sh","-c"]
             args: 
               - |

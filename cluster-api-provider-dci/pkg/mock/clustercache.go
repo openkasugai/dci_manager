@@ -11,7 +11,6 @@ package mock
 
 import (
 	context "context"
-	rsa "crypto/rsa"
 	reflect "reflect"
 
 	gomock "go.uber.org/mock/gomock"
@@ -59,21 +58,6 @@ func (m *MockClusterCache) GetClient(ctx context.Context, cluster client.ObjectK
 func (mr *MockClusterCacheMockRecorder) GetClient(ctx, cluster any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetClient", reflect.TypeOf((*MockClusterCache)(nil).GetClient), ctx, cluster)
-}
-
-// GetClientCertificatePrivateKey mocks base method.
-func (m *MockClusterCache) GetClientCertificatePrivateKey(ctx context.Context, cluster client.ObjectKey) (*rsa.PrivateKey, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetClientCertificatePrivateKey", ctx, cluster)
-	ret0, _ := ret[0].(*rsa.PrivateKey)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetClientCertificatePrivateKey indicates an expected call of GetClientCertificatePrivateKey.
-func (mr *MockClusterCacheMockRecorder) GetClientCertificatePrivateKey(ctx, cluster any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetClientCertificatePrivateKey", reflect.TypeOf((*MockClusterCache)(nil).GetClientCertificatePrivateKey), ctx, cluster)
 }
 
 // GetClusterSource mocks base method.

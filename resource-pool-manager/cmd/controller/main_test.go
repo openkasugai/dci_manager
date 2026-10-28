@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package main
 
 import (
@@ -55,17 +41,18 @@ import (
 
 	rpmv1 "resource-pool-manager/api/v1"
 	"resource-pool-manager/internal/mock"
+	webhookv1 "resource-pool-manager/internal/webhook/v1"
 	testdb "resource-pool-manager/test/db"
 )
 
 // arguments for backup of original global variables
 var (
-	origOsArgs                 = slices.Clone(os.Args)
-	origNewManager             = ctrl.NewManager
-	origGetConfigOrDie         = ctrl.GetConfigOrDie
-	origNewControllerManagedBy = ctrl.NewControllerManagedBy
-	origNewWebhookManagedBy    = ctrl.NewWebhookManagedBy
-	origSetupSignalHandler     = ctrl.SetupSignalHandler
+	origOsArgs                           = slices.Clone(os.Args)
+	origNewManager                       = ctrl.NewManager
+	origGetConfigOrDie                   = ctrl.GetConfigOrDie
+	origNewControllerManagedBy           = ctrl.NewControllerManagedBy
+	origNewLogicalServerWebhookManagedBy = webhookv1.NewLogicalServerWebhookManagedBy
+	origSetupSignalHandler               = ctrl.SetupSignalHandler
 )
 
 // configYamlFmt defines db section format of configMap
@@ -175,7 +162,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 		ctrl.GetConfigOrDie = origGetConfigOrDie
 		ctrl.NewManager = origNewManager
 		ctrl.NewControllerManagedBy = origNewControllerManagedBy
-		ctrl.NewWebhookManagedBy = origNewWebhookManagedBy
+		webhookv1.NewLogicalServerWebhookManagedBy = origNewLogicalServerWebhookManagedBy
 		ctrl.SetupSignalHandler = origSetupSignalHandler
 
 		t.Log("Finish gomock controller")
@@ -503,7 +490,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(runtime.NewScheme())
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				// replace global variables
@@ -538,7 +525,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(runtime.NewScheme())
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				// setup test database
@@ -573,7 +560,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(runtime.NewScheme())
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				// setup test database
@@ -585,7 +572,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy([]int{1})
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy([]int{1})
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "true")
 			},
@@ -611,7 +598,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(errors.New("mocked error in mgr.Add"))
@@ -624,7 +611,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy(nil)
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy(nil)
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "true")
 			},
@@ -650,7 +637,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(errors.New("mocked error in mgr.Add"))
@@ -663,7 +650,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy(nil)
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy(nil)
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "true")
 			},
@@ -689,7 +676,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				mgr.EXPECT().AddHealthzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(errors.New("mocked error in AddReadyzCheck"))
@@ -702,7 +689,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy(nil)
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy(nil)
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "true")
 			},
@@ -728,7 +715,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				mgr.EXPECT().AddHealthzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
@@ -742,7 +729,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy(nil)
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy(nil)
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "true")
 			},
@@ -768,7 +755,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				mgr.EXPECT().AddHealthzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
@@ -783,7 +770,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy(nil)
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy(nil)
 				ctrl.SetupSignalHandler = newDummySetupSignalHandler()
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "true")
@@ -810,7 +797,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
@@ -826,7 +813,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy(nil)
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy(nil)
 				ctrl.SetupSignalHandler = newDummySetupSignalHandler()
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "false")
@@ -856,7 +843,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
@@ -872,7 +859,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
 				ctrl.NewManager = newDummyNewManager(mgr)
 				ctrl.NewControllerManagedBy = newDummyNewControllerManagedBy(nil)
-				ctrl.NewWebhookManagedBy = newDummyNewWebhookManagedBy(nil)
+				webhookv1.NewLogicalServerWebhookManagedBy = newDummyNewLogicalServerWebhookManagedBy(nil)
 				ctrl.SetupSignalHandler = newDummySetupSignalHandler()
 				// setup environment variable
 				_ = os.Setenv("ENABLE_WEBHOOKS", "true")
@@ -901,7 +888,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(runtime.NewScheme())
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 
@@ -946,7 +933,7 @@ func TestResourcePoolManager_run(t *testing.T) {
 				mgr.EXPECT().GetAPIReader().AnyTimes().Return(mockClient)
 				mgr.EXPECT().GetClient().AnyTimes().Return(nil)
 				mgr.EXPECT().GetScheme().AnyTimes().Return(runtime.NewScheme())
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(cfg.Controller{})
 
@@ -1148,15 +1135,17 @@ func newDummyNewControllerManagedBy(origCases []int) func(manager.Manager) *ctrl
 	}
 }
 
-// newDummyNewWebhookManagedBy returns a dummy function to replace ctrl.NewWebhookManagedBy
-func newDummyNewWebhookManagedBy(errorCalls []int) func(manager.Manager) *builder.WebhookBuilder {
+// newDummyNewLogicalServerWebhookManagedBy returns a dummy function to replace webhookv1.NewLogicalServerWebhookManagedBy
+func newDummyNewLogicalServerWebhookManagedBy(
+	errorCalls []int,
+) func(manager.Manager) *builder.WebhookBuilder[*rpmv1.LogicalServer] {
 	countCall := 0 // closure variable to count calls
 	s := runtime.NewScheme()
 	if err := rpmv1.AddToScheme(s); err != nil {
 		panic(err)
 	}
 	errorScheme := runtime.NewScheme()
-	return func(_ manager.Manager) *builder.WebhookBuilder {
+	return func(_ manager.Manager) *builder.WebhookBuilder[*rpmv1.LogicalServer] {
 		usingScheme := s
 		countCall++
 		if slices.Contains(errorCalls, countCall) {
@@ -1168,7 +1157,7 @@ func newDummyNewWebhookManagedBy(errorCalls []int) func(manager.Manager) *builde
 				SkipNameValidation: ptr.To(true),
 			},
 		})
-		return origNewWebhookManagedBy(m)
+		return origNewLogicalServerWebhookManagedBy(m)
 	}
 }
 

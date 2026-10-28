@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -23,6 +9,36 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+)
+
+// event reasons
+const (
+	// Event reasons for normal events
+	eventReasonNormalCreating               = "Creating"
+	eventReasonNormalProvisioned            = "Provisioned"
+	eventReasonNormalCompletedFinalize      = "CompletedFinalize"      // Completed finalize
+	eventReasonNormalCreatingLogicalServer  = "CreatingLogicalServer"  // for state of Creating
+	eventReasonNormalStateSettingProviderID = "StateSettingProviderID" // for state of SettingProviderID
+	eventReasonNormalStateProvisioned       = "StateProvisioned"       // for state of Provisioned
+	eventReasonNormalCardScalingOnFinalize  = "CardScalingOnFinalize"  // setup card scaling info on finalize
+
+	// Event reasons for warning events
+	eventReasonWarningFetchingFailed        = "FetchingFailed"        // for get error
+	eventReasonWarningFinalizingFailed      = "FinalizingFailed"      // for finalize error
+	eventReasonWarningUnexpectedValue       = "UnexpectedValue"       // for unexpected values
+	eventReasonWarningInitializingFailed    = "InitializingFailed"    // for error of initializing scope
+	eventReasonWarningReconcileFailed       = "ReconcileFailed"       // for other reconcile error
+	eventReasonWarningClusterFetchingFailed = "ClusterFetchingFailed" // for get error of Cluster
+	eventReasonWarningOwnerFailed           = "OwnerFailed"           // for get error of Owner(Machine)
+	eventReasonWarningUpdatingStatusFailed  = "UpdatingStatusFailed"  // for patch error of DCIMachine status
+)
+
+// event actions
+// TODO: With recent Kubernetes upgrades(from v1.34.x to v1.36.x), Event action can be set; for now,
+// we keep it as `Reconciling` to avoid relying on reason as a temporary workaround.
+// In the future, this should be updated to proper values, including reason.
+const (
+	eventActionReconciling = "Reconciling"
 )
 
 // truncateResourceName truncates a name for custom resource

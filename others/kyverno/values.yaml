@@ -1,0 +1,117 @@
+global:
+  # -- Global node labels for pod assignment. Non-global values will override the global value.
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  # -- Global List of node taints to tolerate. Non-global values will override the global value.
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+# CRDs configuration
+crds:
+  migration:
+    image:
+      # -- (string) Image tag
+      # Defaults to appVersion in Chart.yaml if omitted
+      tag: 'v1.16.1'
+
+    # -- Node labels for pod assignment
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+
+    # -- List of node taints to tolerate
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        effect: NoSchedule
+
+# Tests configuration
+test:
+  # -- Node labels for pod assignment
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+
+  # -- List of node taints to tolerate
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+webhooksCleanup:
+  # -- Node labels for pod assignment
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+
+  # -- List of node taints to tolerate
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+# Admission controller configuration
+admissionController:
+  # -- Node labels for pod assignment
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+
+  # -- List of node taints to tolerate
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+  initContainer:
+    image:
+      # -- (string) Image tag
+      # If missing, defaults to image.tag
+      tag: 'v1.16.1'
+
+  container:
+    image:
+      # -- (string) Image tag
+      # Defaults to appVersion in Chart.yaml if omitted
+      tag: 'v1.16.1'
+
+# Background controller configuration
+backgroundController:
+  image:
+    # -- Image tag
+    # Defaults to appVersion in Chart.yaml if omitted
+    tag: 'v1.16.1'
+
+  # -- Node labels for pod assignment
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+
+  # -- List of node taints to tolerate
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+# Cleanup controller configuration
+cleanupController:
+  image:
+    # -- (string) Image tag
+    # Defaults to appVersion in Chart.yaml if omitted
+    tag: 'v1.16.1'
+
+  # -- Node labels for pod assignment
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+
+  # -- List of node taints to tolerate
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+
+# Reports controller configuration
+reportsController:
+  image:
+    # -- (string) Image tag
+    # Defaults to appVersion in Chart.yaml if omitted
+    tag: 'v1.16.1'
+
+  # -- Node labels for pod assignment
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+
+  # -- List of node taints to tolerate
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule

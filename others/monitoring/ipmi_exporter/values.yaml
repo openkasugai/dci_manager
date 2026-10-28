@@ -9,38 +9,38 @@ tolerations:
     effect: NoSchedule  
 
 modules:
-  172.18.160.16:
-    user: "dhrcdev"
+  192.168.2.16:
+    user: "ipmi-user"
     pass: "****"
     privilege: "admin"
     driver: "LAN_2_0"
     collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
-  172.18.160.55:
-    user: "dhrcdev"
+  192.168.2.55:
+    user: "ipmi-user"
     pass: "****"
     privilege: "admin"
     driver: "LAN_2_0"
     collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
-  172.18.160.59:
-    user: "dhrcdev"
+  192.168.2.59:
+    user: "ipmi-user"
     pass: "****"
     privilege: "admin"
     driver: "LAN_2_0"
     collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
-  172.18.160.60:
-    user: "dhrcdev"
+  192.168.2.60:
+    user: "ipmi-user"
     pass: "****"
     privilege: "admin"
     driver: "LAN_2_0"
     collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
-  172.18.160.202:
-    user: "dhrcdev"
+  192.168.2.202:
+    user: "ipmi-user"
     pass: "****"
     privilege: "admin"
     driver: "LAN_2_0"
     collectors: ["bmc", "ipmi", "chassis", "dcmi", "sel"]
-  172.18.160.203:
-    user: "dhrcdev"
+  192.168.2.203:
+    user: "ipmi-user"
     pass: "****"
     privilege: "admin"
     driver: "LAN_2_0"
@@ -55,12 +55,12 @@ scrapeConfig:
   metricsPath: /ipmi
   staticConfigs:
     - targets:
-        - 172.18.160.55
-        - 172.18.160.59
-        - 172.18.160.60
-        - 172.18.160.202
-        - 172.18.160.203	
-        - 172.18.160.16
+        - 192.168.2.55
+        - 192.168.2.59
+        - 192.168.2.60
+        - 192.168.2.202
+        - 192.168.2.203
+        - 192.168.2.16
   relabelings:
     - sourceLabels: [__address__]
       separator: ;

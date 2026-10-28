@@ -46,18 +46,18 @@ data:
               effect: "NoSchedule"
           containers:
           - name: scale-controller-system-install-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/bin/sh","-c"]
             args: ["cat /etc/resolv.conf && \
               cd /work && \
               kubectl get secrets -n harbor harbor-root-ca -o jsonpath='{.data.tls\\.crt}' | base64 -d > harbor-ca.crt && \
               export K8S_NODE_IP_ADDRESS=`kubectl get pods -n kube-system | grep kube-vip | awk '{print $1}' | head -n 1 | xargs -I {} kubectl get pod {} -n kube-system -o jsonpath='{.spec.containers[0].env[?(@.name==\"vip_address\")].value}'` && \
-              helm install scale-controller oci://$K8S_NODE_IP_ADDRESS:30003/offerings/scale-controller \
+              helm upgrade --install scale-controller oci://$K8S_NODE_IP_ADDRESS:30003/offerings/scale-controller \
               --ca-file /work/harbor-ca.crt \
               --namespace scale-controller-system \
               --version=v${CUSTOM_IMAGE_TAG} \
-              --set controllerManager.container.image.repository=$K8S_NODE_IP_ADDRESS:30003/offerings/controller \
-              --set controllerManager.container.image.tag=${CUSTOM_IMAGE_TAG} \
+              --set manager.image.repository=$K8S_NODE_IP_ADDRESS:30003/offerings/controller \
+              --set manager.image.tag=${CUSTOM_IMAGE_TAG} \
               --set alertReceiver.container.image.repository=$K8S_NODE_IP_ADDRESS:30003/offerings/card-alert-receiver \
               --set alertReceiver.container.image.tag=${CUSTOM_IMAGE_TAG} \
               --set-file managementKubeconfig=/host/management.kubeconfig"]

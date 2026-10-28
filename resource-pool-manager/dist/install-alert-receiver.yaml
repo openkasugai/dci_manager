@@ -1,0 +1,155 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: resource-pool-manager
+  name: alert-receiver-sa
+  namespace: resource-pool-manager-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: resource-pool-manager
+  name: alert-receiver-role
+rules:
+  - apiGroups:
+      - example.com
+    resources:
+      - machinealerts
+      - devicealerts
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - example.com
+    resources:
+      - machinealerts/status
+      - devicealerts/status
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    verbs:
+      - get
+  - apiGroups:
+      - example.com
+    resources:
+      - logicalservers
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: resource-pool-manager
+  name: alert-receiver-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: alert-receiver-role
+subjects:
+  - kind: ServiceAccount
+    name: alert-receiver-sa
+    namespace: resource-pool-manager-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: resource-pool-manager
+  name: resource-pool-manager-alert-receiver-service
+  namespace: resource-pool-manager-system
+spec:
+  ports:
+    - port: 8080
+      protocol: TCP
+      targetPort: 8080
+  selector:
+    control-plane: alert-receiver
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: resource-pool-manager
+    control-plane: alert-receiver
+  name: alert-receiver
+  namespace: resource-pool-manager-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: resource-pool-manager
+      control-plane: alert-receiver
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: alert-receiver
+      labels:
+        app.kubernetes.io/name: resource-pool-manager
+        control-plane: alert-receiver
+    spec:
+      containers:
+        - args: []
+          command:
+            - /alert-receiver
+          env:
+            - name: RESOURCE_POOL_NAMESPACE
+              value: dcirpm
+          image: rpm-alert-receiver:latest
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: alert-receiver
+          ports:
+            - containerPort: 8080
+              name: alert-receiver
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 128Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts: []
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: alert-receiver-sa
+      terminationGracePeriodSeconds: 10
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      volumes: []

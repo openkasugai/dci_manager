@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package main
 
 import (
@@ -53,7 +39,6 @@ var (
 	origNewManager             = ctrl.NewManager
 	origGetConfigOrDie         = ctrl.GetConfigOrDie
 	origNewControllerManagedBy = ctrl.NewControllerManagedBy
-	origNewWebhookManagedBy    = ctrl.NewWebhookManagedBy
 	origSetupSignalHandler     = ctrl.SetupSignalHandler
 )
 
@@ -76,7 +61,6 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 		ctrl.GetConfigOrDie = origGetConfigOrDie
 		ctrl.NewManager = origNewManager
 		ctrl.NewControllerManagedBy = origNewControllerManagedBy
-		ctrl.NewWebhookManagedBy = origNewWebhookManagedBy
 		ctrl.SetupSignalHandler = origSetupSignalHandler
 
 		t.Log("Finish gomock controller")
@@ -208,7 +192,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				// replace global variables
 				os.Args = args
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
@@ -236,7 +220,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				// replace global variables
 				os.Args = args
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
@@ -265,7 +249,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().DoAndReturn(newDoAndFuncMockError([]int{2}))
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				// replace global variables
 				os.Args = args
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
@@ -294,7 +278,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().DoAndReturn(newDoAndFuncMockError([]int{2}))
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				// replace global variables
 				os.Args = args
 				ctrl.GetConfigOrDie = newDummyGetConfigOrDie()
@@ -322,7 +306,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().AddHealthzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(errors.New("mocked error in mgr.AddHealthzCheck"))
 				// replace global variables
 				os.Args = args
@@ -351,7 +335,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().AddHealthzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().AddReadyzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(errors.New("mocked error in mgr.AddReadyzCheck"))
 				// replace global variables
@@ -381,7 +365,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().AddHealthzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().AddReadyzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().Start(gomock.Any()).AnyTimes().Return(errors.New("mocked error in mgr.Start"))
@@ -412,7 +396,7 @@ func TestClusterAPIProviderDCI_run(t *testing.T) {
 				mgr.EXPECT().GetLogger().AnyTimes().Return(logger)
 				mgr.EXPECT().GetControllerOptions().AnyTimes().Return(config.Controller{SkipNameValidation: ptr.To(true)})
 				mgr.EXPECT().Add(gomock.Any()).AnyTimes().Return(nil)
-				mgr.EXPECT().GetEventRecorderFor(gomock.Any()).AnyTimes().Return(nil)
+				mgr.EXPECT().GetEventRecorder(gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().AddHealthzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().AddReadyzCheck(gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
 				mgr.EXPECT().Start(gomock.Any()).AnyTimes().Return(nil)

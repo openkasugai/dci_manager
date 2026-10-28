@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -32,12 +18,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	events "k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	rpmv1 "resource-pool-manager/api/v1"
@@ -662,14 +649,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			requeueInterval  = time.Second * 10
 		)
 		reconciler := (*DCIMachineReconciler)(nil)
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 			// setup mock ClusterCache
 			mockClusterCache := mock.NewMockClusterCache(gomock.NewController(GinkgoT()))
 			mockClusterCache.EXPECT().GetClient(gomock.Any(), gomock.Any()).Return(k8sClientWorkload, nil).AnyTimes()
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 			// setup reconciler instance
 			reconciler = &DCIMachineReconciler{
@@ -1442,7 +1429,7 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
 			if Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.") {
 				By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
-				Expect(assertEventLog).To(ContainSubstring(eventReasonDCIMachineWarningFetchingFailed))
+				Expect(assertEventLog).To(ContainSubstring(eventReasonWarningFetchingFailed))
 			}
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
@@ -3090,6 +3077,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).NotTo(Equal(lsConsumerRef.UID))
 			Expect(newLs.UID).To(Equal(ls.UID))
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			newDCIMachine = &capdv1.DCIMachine{}
@@ -3098,6 +3093,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(k8sClient.Delete(ctx, newDCIMachine)).To(Succeed())
 
 			By("executing Reconcile of finalize processing")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
 			_, err = reconciler.Reconcile(ctx, newReq)
 			Expect(err).To(Succeed())
 
@@ -3111,6 +3140,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -3405,6 +3437,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).NotTo(Equal(lsConsumerRef.UID))
 			Expect(newLs.UID).To(Equal(ls.UID))
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			newDCIMachine = &capdv1.DCIMachine{}
@@ -3418,6 +3458,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -3427,6 +3501,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -3737,6 +3814,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).NotTo(Equal(lsConsumerRef.UID))
 			Expect(newLs.UID).To(Equal(ls.UID))
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			newDCIMachine = &capdv1.DCIMachine{}
@@ -3745,6 +3830,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(k8sClient.Delete(ctx, newDCIMachine)).To(Succeed())
 
 			By("executing Reconcile of finalize processing")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
 			_, err = reconciler.Reconcile(ctx, newReq)
 			Expect(err).To(Succeed())
 
@@ -3758,6 +3877,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -4059,6 +4181,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).NotTo(Equal(lsConsumerRef.UID))
 			Expect(newLs.UID).To(Equal(ls.UID))
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			newDCIMachine = &capdv1.DCIMachine{}
@@ -4067,6 +4197,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(k8sClient.Delete(ctx, newDCIMachine)).To(Succeed())
 
 			By("executing Reconcile of finalize processing")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
 			_, err = reconciler.Reconcile(ctx, newReq)
 			Expect(err).To(Succeed())
 
@@ -4080,6 +4244,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -4391,6 +4558,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).NotTo(Equal(lsConsumerRef.UID))
 			Expect(newLs.UID).To(Equal(ls.UID))
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			newDCIMachine = &capdv1.DCIMachine{}
@@ -4399,6 +4574,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(k8sClient.Delete(ctx, newDCIMachine)).To(Succeed())
 
 			By("executing Reconcile of finalize processing")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
 			_, err = reconciler.Reconcile(ctx, newReq)
 			Expect(err).To(Succeed())
 
@@ -4412,6 +4621,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -4717,6 +4929,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).NotTo(Equal(lsConsumerRef.UID))
 			Expect(newLs.UID).To(Equal(ls.UID))
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			newDCIMachine = &capdv1.DCIMachine{}
@@ -4725,6 +4945,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(k8sClient.Delete(ctx, newDCIMachine)).To(Succeed())
 
 			By("executing Reconcile of finalize processing")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
 			_, err = reconciler.Reconcile(ctx, newReq)
 			Expect(err).To(Succeed())
 
@@ -4738,6 +4992,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -5048,6 +5305,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).NotTo(Equal(lsConsumerRef.UID))
 			Expect(newLs.UID).To(Equal(ls.UID))
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			newDCIMachine = &capdv1.DCIMachine{}
@@ -5056,6 +5321,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(k8sClient.Delete(ctx, newDCIMachine)).To(Succeed())
 
 			By("executing Reconcile of finalize processing")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
 			_, err = reconciler.Reconcile(ctx, newReq)
 			Expect(err).To(Succeed())
 
@@ -5069,6 +5368,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -5397,6 +5699,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
+
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
 			newLs = &rpmv1.LogicalServer{}
@@ -5699,6 +6004,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -5716,6 +6029,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -5725,6 +6072,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -6028,6 +6378,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -6045,6 +6403,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -6054,6 +6446,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -6365,6 +6760,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -6382,6 +6785,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -6391,6 +6828,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -6702,6 +7142,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -6719,6 +7167,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -6728,6 +7210,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -7039,6 +7524,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -7056,6 +7549,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -7065,6 +7592,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -7376,6 +7906,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -7393,6 +7931,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -7402,6 +7974,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -7713,6 +8288,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -7730,6 +8313,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -7739,6 +8356,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -8049,6 +8669,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(newLs.Spec.ConsumerRef.UID).To(Equal(newDCIMachine.UID))
 			Expect(newLs.UID).NotTo(Equal(ls.UID)) // other ls(new created)
 
+			// add finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved := newLs.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(newLs, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
 			cardScaleLs := &rpmv1.LogicalServer{}
 			Expect(k8sClient.Get(ctx, lsNamespacedName, cardScaleLs)).To(Succeed())           // find old ls
 			Expect(cardScaleLs.Spec.ServerSpec.GPU.Num).To(Equal(ls.Spec.ServerSpec.GPU.Num)) // no edit by failed
@@ -8066,6 +8694,40 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(newDCIMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			newLs = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, newLsNamespacedName, newLs)).To(Succeed())
+			newLsSaved = newLs.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(newLs, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, newLs, client.MergeFrom(newLsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, newReq)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
 			// assert one create event
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			// assert Event log is not empty
@@ -8075,6 +8737,9 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			newDCIMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, newReq.NamespacedName, newDCIMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -8345,6 +9010,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
+			// add finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(ls, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			dciMachine = &capdv1.DCIMachine{}
@@ -8354,6 +9027,43 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			By("executing Reconcile of finalize processing")
 			_, err = reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(ls, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -8538,6 +9248,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
+			// add finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(ls, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			dciMachine = &capdv1.DCIMachine{}
@@ -8547,6 +9265,43 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			By("executing Reconcile of finalize processing")
 			_, err = reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(ls, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -8698,6 +9453,14 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			Expect(k8sClientWorkload.Get(ctx, client.ObjectKey{Name: (hostName + ".maas")}, node)).To(Succeed())
 			Expect(node.Spec.ProviderID).To(Equal("")) // initial value is empty
 
+			// add finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(ls, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
 			// delete DCIMachine resource
 			By("deleting DCIMachine resource")
 			dciMachine = &capdv1.DCIMachine{}
@@ -8707,6 +9470,43 @@ var _ = Describe("DCIMachine Controller Reconciler", Label("machine", "reconcile
 			By("executing Reconcile of finalize processing")
 			_, err = reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(ls, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(HaveOccurred()) // already deleted
 
 			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting LogicalServer resource manually in envtest")
@@ -8733,7 +9533,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			// variables for reconciler
 			reconciler *DCIMachineReconciler
 			// variables for event recorder
-			fakeRecorder *record.FakeRecorder
+			fakeRecorder *events.FakeRecorder
 			// variables for dummy error
 			errDummy = errors.New("dummy error")
 			// dciGroupResource identifies the DCIMachine API group/resource for NewNotFound errors.
@@ -8745,7 +9545,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 		BeforeAll(func() {
 			// setup event recorder
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 
 			// setup reconciler instance
@@ -8816,12 +9616,93 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 				<-fakeRecorder.Events
 			}
 		})
+
+		executeNormalFinalize := func(dciMachine *capdv1.DCIMachine) {
+			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
+
+			// add finalizer to logicalserver for test
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(dciMachine.Status.LogicalServerRef).NotTo(BeNil())
+			lsNamespacedName := types.NamespacedName{
+				Name:      dciMachine.Status.LogicalServerRef.Name,
+				Namespace: dciMachine.Status.LogicalServerRef.Namespace,
+			}
+			ls := &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved := ls.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(ls, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			// delete DCIMachine resource
+			By("deleting DCIMachine resource")
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
+
+			By("executing Reconcile of finalize processing")
+			result, err := reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(ls, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{}))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(HaveOccurred()) // already deleted
+
+			// normally deletion by garbage collection of owner reference in real cluster
+			By("deleting LogicalServer resource manually in envtest")
+			lsName := req.Namespace + "-" + req.Name
+			lsNamespacedName = types.NamespacedName{
+				Name:      lsName,
+				Namespace: rpmNamespace,
+			}
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
+			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
+		}
 		executeSettingProviderID := func(dciMachine *capdv1.DCIMachine) *capdv1.DCIMachine {
 			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
 
 			By("executing Reconcile")
-			_, err := reconciler.Reconcile(ctx, req)
+			result, err := reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{}))
 
 			// ----- now state Provisioned -----
 
@@ -8847,30 +9728,8 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			// delete DCIMachine resource
-			By("deleting DCIMachine resource")
-			dciMachine = &capdv1.DCIMachine{}
-			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
-
-			By("executing Reconcile of finalize processing")
-			_, err = reconciler.Reconcile(ctx, req)
-			Expect(err).To(Succeed())
-
-			// normally deletion by garbage collection of owner reference in real cluster
-			By("deleting LogicalServer resource manually in envtest")
-			lsName := req.Namespace + "-" + req.Name
-			lsNamespacedName := types.NamespacedName{
-				Name:      lsName,
-				Namespace: rpmNamespace,
-			}
-			ls := &rpmv1.LogicalServer{}
-			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
-			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
-
 			return dciMachine
 		}
-
 		executeCreating := func(dciMachine *capdv1.DCIMachine) *capdv1.DCIMachine {
 			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
 
@@ -9064,6 +9923,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 		It("should fail if fetching Cluster failed", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
 			const (
@@ -9128,6 +9988,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 		It("should fail if fetching DCICluster failed", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
 			const (
@@ -9192,6 +10053,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if fetching LogicalServer failed", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -9262,6 +10124,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if patching DCIMachine.Status failed", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -9342,6 +10205,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail by scheme if fetching LogicalServer", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -9354,7 +10218,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			By("creating client mock instance")
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			cntScheme := 0
-			cntSchemeError := []int{2} // used in Patch for DCICluster.Status
+			cntSchemeError := []int{1} // used in Patch for DCICluster.Status
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -9407,6 +10271,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if getting client for Workload Cluster failed", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -9472,6 +10337,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			// execute default flow after error case
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 		It("should fail if fetching Node failed", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
 			const (
@@ -9537,6 +10403,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			// execute default flow after error case
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if patching Node failed", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -9603,6 +10470,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			// execute default flow after error case
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if setup finalizer failed ", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -9669,6 +10537,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if failed to remove finalizer ", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -9718,9 +10587,18 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			By("executing Reconcile of finalize processing: failed pattern")
 
-			// Mock error
 			By("executing Reconcile")
 			_, err := reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			// Mock error
+			By("executing Reconcile")
+			_, err = reconciler.Reconcile(ctx, req)
 			expectedErrs := []string{
 				"dummy error",
 				"failed to remove finalizer: ",
@@ -9733,7 +10611,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			By("asserting Event resource")
 			// assert Event log is not empty
-			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			if Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.") {
 				By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 			}
@@ -9851,6 +10729,17 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
 
 			By("executing Reconcile of finalize processing : success pattern")
+			By("executing Reconcile")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
 			By("executing Reconcile")
 			_, err = reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
@@ -10017,7 +10906,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			cntScheme := 0
 			// updateCardScalingLogicalServer // generateObjectReference ng
-			cntSchemeError := []int{3}
+			cntSchemeError := []int{2}
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -10178,6 +11067,17 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			By("executing Reconcile of finalize processing : success pattern")
 			_, err = reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
 			// assert Event log is not empty
@@ -10207,7 +11107,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			// updateCardScalingLogicalServer / updateCardScalingToLogicalServer / generateObjectReference ng
 			cntScheme := 0
-			cntSchemeError := []int{2}
+			cntSchemeError := []int{1}
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -10416,6 +11316,17 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			By("executing Reconcile of finalize processing : success pattern")
 			_, err = reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
 			// assert Event log is not empty
@@ -10445,7 +11356,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			// createLogicalServer // generateObjectReference ng
 			cntScheme := 0
-			cntSchemeError := []int{3}
+			cntSchemeError := []int{2}
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -10498,6 +11409,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 	})
 
@@ -10514,7 +11426,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			// variables for reconciler
 			reconciler *DCIMachineReconciler
 			// variables for event recorder
-			fakeRecorder *record.FakeRecorder
+			fakeRecorder *events.FakeRecorder
 			// variables for tests
 			errDummy = errors.New("dummy error")
 			// dciGroupResource identifies the DCIMachine API group/resource for NewNotFound errors.
@@ -10526,7 +11438,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 		BeforeAll(func() {
 			// setup event recorder
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 
 			// setup reconciler instance
@@ -10598,12 +11510,92 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			}
 		})
 
+		executeNormalFinalize := func(dciMachine *capdv1.DCIMachine) {
+			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
+
+			// add finalizer to logicalserver for test
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(dciMachine.Status.LogicalServerRef).NotTo(BeNil())
+			lsNamespacedName := types.NamespacedName{
+				Name:      dciMachine.Status.LogicalServerRef.Name,
+				Namespace: dciMachine.Status.LogicalServerRef.Namespace,
+			}
+			ls := &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved := ls.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(ls, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			// delete DCIMachine resource
+			By("deleting DCIMachine resource")
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
+
+			By("executing Reconcile of finalize processing")
+			result, err := reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(ls, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{}))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(HaveOccurred()) // already deleted
+
+			// normally deletion by garbage collection of owner reference in real cluster
+			By("deleting LogicalServer resource manually in envtest")
+			lsName := req.Namespace + "-" + req.Name
+			lsNamespacedName = types.NamespacedName{
+				Name:      lsName,
+				Namespace: rpmNamespace,
+			}
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
+			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
+		}
 		executeSettingProviderID := func(dciMachine *capdv1.DCIMachine) *capdv1.DCIMachine {
 			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
 
 			By("executing Reconcile")
-			_, err := reconciler.Reconcile(ctx, req)
+			result, err := reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{}))
 
 			// ----- now state Provisioned -----
 
@@ -10628,27 +11620,6 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
-
-			// delete DCIMachine resource
-			By("deleting DCIMachine resource")
-			dciMachine = &capdv1.DCIMachine{}
-			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
-
-			By("executing Reconcile of finalize processing")
-			_, err = reconciler.Reconcile(ctx, req)
-			Expect(err).To(Succeed())
-
-			// normally deletion by garbage collection of owner reference in real cluster
-			By("deleting LogicalServer resource manually in envtest")
-			lsName := req.Namespace + "-" + req.Name
-			lsNamespacedName := types.NamespacedName{
-				Name:      lsName,
-				Namespace: rpmNamespace,
-			}
-			ls := &rpmv1.LogicalServer{}
-			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
-			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
 
 			return dciMachine
 		}
@@ -10783,70 +11754,6 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			return dciMachine
 		}
 
-		It("should fail if create NewMachineScope", Label("machine", "reconciler", "Error", "UseMockPattern"), func() {
-			const (
-				testNamespace = "default"
-				testName      = "dci-machine-regular"
-			)
-
-			req := newCtrlRequestEnvtest(testName, testNamespace)
-
-			By("creating client mock instance")
-			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
-			cntScheme := 0
-			cntSchemeErrors := []int{1} // cntScheme that returns errDummy
-			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
-				func() *runtime.Scheme {
-					cntScheme++
-					if slices.Contains(cntSchemeErrors, cntScheme) {
-						return runtime.NewScheme()
-					}
-					return k8sClient.Scheme()
-				},
-			)
-			setMockClientDefaultBehavior(mockClient, k8sClient)
-			reconciler.Client = mockClient
-
-			By("creating client mock instance for workload cluster")
-			mockClientWorkload := mock.NewMockClient(gomock.NewController(GinkgoT()))
-			setMockClientDefaultBehavior(mockClientWorkload, k8sClientWorkload)
-
-			By("setting clusterCache mock instance")
-			mockClusterCache := mock.NewMockClusterCache(gomock.NewController(GinkgoT()))
-			mockClusterCache.EXPECT().GetClient(gomock.Any(), gomock.Any()).AnyTimes().Return(mockClientWorkload, nil)
-			reconciler.ClusterCache = mockClusterCache
-			// complete setup mock.
-
-			// prepare DCIMachine resource
-			dciMachine := executePreparing(testName, testNamespace)
-
-			// Mock error
-			By("executing Reconcile")
-			_, err := reconciler.Reconcile(ctx, req)
-			expectedErrs := []string{
-				"failed to create machine scope",
-			}
-			Expect(err).To(HaveOccurred())
-			for _, exp := range expectedErrs {
-				Expect(err.Error()).To(ContainSubstring(exp))
-			}
-
-			By("asserting Event resource")
-			// assert one create event
-			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
-			// assert Event log is not empty
-			if Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.") {
-				By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
-			}
-			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
-			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
-
-			// execute default flow after error case
-			executeDefault(dciMachine)
-			executeCreating(dciMachine)
-			executeSettingProviderID(dciMachine)
-		})
 		It("should fail if set Node.ProviderID by failure of GetClient", Label("machine", "reconciler", "Error", "UseMockPattern"), func() {
 			const (
 				testNamespace = "default"
@@ -10911,6 +11818,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			// execute default flow after error case
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if set Node.ProviderID by creating patchHelper", Label("machine", "reconciler", "Error", "UseMockPattern"), func() {
@@ -10977,6 +11885,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			// execute default flow after error case
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if set Node.ProviderID by Get() failure", Label("machine", "reconciler", "Error", "UseMockPattern"), func() {
@@ -11044,6 +11953,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 			// execute default flow after error case
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if set Node.ProviderID by Set() failure", Label("machine", "reconciler", "Error", "UseMockPattern"), func() {
@@ -11058,8 +11968,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			cntScheme := 0
 			// 6: for machineScope.SetMachineLabel
-			// 7: for machineScope.Close in reconcile function
-			cntSchemeError := []int{6, 7}
+			cntSchemeError := []int{5}
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -11112,7 +12021,6 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			By("executing Reconcile")
 			_, err := reconciler.Reconcile(ctx, req)
 			expectedErrs := []string{
-				// "dummy error",
 				"failed to create patch helper for object ", // SetMachineLabel/patch.NewHelper
 				"failed to set label to Machine resource: ",
 			}
@@ -11134,6 +12042,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			// execute default flow after error case
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 
 		It("should fail if fetching, deleting LogicalServer failed on finalizer", Label("machine", "reconciler", "NormalErrorFailSafe", "UseMockPattern"), func() {
@@ -11215,7 +12124,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
 			if Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.") {
 				By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
-				Expect(assertEventLog).To(ContainSubstring(eventReasonDCIMachineWarningFinalizingFailed))
+				Expect(assertEventLog).To(ContainSubstring(eventReasonWarningFinalizingFailed))
 			}
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
@@ -11241,7 +12150,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			if Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.") {
 				By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
-				Expect(assertEventLog).To(ContainSubstring(eventReasonDCIMachineNormalCompletedFinalize))
+				Expect(assertEventLog).To(ContainSubstring(eventReasonNormalCompletedFinalize))
 			}
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
@@ -11309,7 +12218,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
 			if Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.") {
 				By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
-				Expect(assertEventLog).To(ContainSubstring(eventReasonDCIMachineWarningReconcileFailed))
+				Expect(assertEventLog).To(ContainSubstring(eventReasonWarningReconcileFailed))
 			}
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
@@ -11329,6 +12238,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 
 		})
 
@@ -11344,7 +12254,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			cntScheme := 0
 			// 2: for updateConsumingLogicalServer / generateObjectReference
-			cntSchemeError := []int{2}
+			cntSchemeError := []int{1}
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -11422,7 +12332,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
 			if Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.") {
 				By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
-				Expect(assertEventLog).To(ContainSubstring(eventReasonDCIMachineWarningReconcileFailed))
+				Expect(assertEventLog).To(ContainSubstring(eventReasonWarningReconcileFailed))
 			}
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
@@ -11432,6 +12342,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			executeDefault(dciMachine)
 			executeCreating(dciMachine)
 			executeSettingProviderID(dciMachine)
+			executeNormalFinalize(dciMachine)
 		})
 	})
 })
@@ -11448,7 +12359,7 @@ var _ = Describe("DCIMachine Controller Methods directly calling", Label("machin
 			hostName         = "03c44a72-6c68-4109-b0a5-f158a3b6249e"
 		)
 		reconciler := (*DCIMachineReconciler)(nil)
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 			// setup mock ClusterCache
@@ -11456,7 +12367,7 @@ var _ = Describe("DCIMachine Controller Methods directly calling", Label("machin
 			mockClusterCache.EXPECT().GetClient(gomock.Any(), gomock.Any()).Return(k8sClientWorkload, nil).AnyTimes()
 
 			// setup event recorder
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 
 			// setup reconciler instance

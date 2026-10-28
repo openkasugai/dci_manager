@@ -84,6 +84,10 @@ database:
     tolerations:
       - key: node-role.kubernetes.io/control-plane
         effect: NoSchedule
+    livenessProbe:
+      timeoutSeconds: 10
+    readinessProbe:
+      timeoutSeconds: 10
 
 redis:
   internal:

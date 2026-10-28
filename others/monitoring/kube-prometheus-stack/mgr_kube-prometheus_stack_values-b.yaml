@@ -18,7 +18,7 @@ prometheus:
       matchLabels:
         release: prometheus
     image:
-      tag: v3.5.0
+      tag: v3.13.2-distroless
     retention: 10d
     storageSpec: #Persistent Volume Configuration
       volumeClaimTemplate:
@@ -61,6 +61,14 @@ prometheus:
 prometheusOperator:
   nodeSelector:
     node-role.kubernetes.io/control-plane: ""
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+              app.kubernetes.io/instance: prometheus
+          topologyKey: kubernetes.io/hostname
   tolerations:
     - key: "node-role.kubernetes.io/control-plane"
       operator: "Exists"
@@ -77,7 +85,7 @@ grafana:
   nameOverride: prometheus-grafana-b
   fullnameOverride: prometheus-grafana-b
   image:
-    tag: 12.3.0
+    tag: 13.1.2
   adminUser: admin
   adminPassword: ******
   podLabels:

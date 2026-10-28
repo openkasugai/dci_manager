@@ -1,0 +1,24 @@
+{{- if and .Values.certManager.enabled .Values.metrics.enabled .Values.metrics.secure }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    "helm.sh/resource-policy": keep
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "resource-pool-manager.name" . }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name (.Chart.Version | replace "+" "_") | quote }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: metrics-certs
+  namespace: {{ .Release.Namespace }}
+spec:
+  dnsNames:
+  - {{ include "resource-pool-manager.name" . }}.{{ include "resource-pool-manager.namespaceName" $ }}.svc
+  - {{ include "resource-pool-manager.name" . }}.{{ include "resource-pool-manager.namespaceName" $ }}.svc.cluster.local
+  - {{ include "resource-pool-manager.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}.{{ include "resource-pool-manager.namespaceName" $ }}.svc
+  issuerRef:
+    kind: Issuer
+    name: selfsigned-issuer
+  secretName: metrics-server-cert
+{{- end }}

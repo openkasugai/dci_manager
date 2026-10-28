@@ -6,13 +6,13 @@ metadata:
   namespace: system
   labels:
     control-plane: alert-receiver
-    app.kubernetes.io/name: alert-receiver
+    app.kubernetes.io/name: resource-pool-manager
     app.kubernetes.io/managed-by: kustomize
 spec:
   selector:
     matchLabels:
       control-plane: alert-receiver
-      app.kubernetes.io/name: alert-receiver
+      app.kubernetes.io/name: resource-pool-manager
   replicas: 1
   template:
     metadata:
@@ -20,7 +20,7 @@ spec:
         kubectl.kubernetes.io/default-container: alert-receiver
       labels:
         control-plane: alert-receiver
-        app.kubernetes.io/name: alert-receiver
+        app.kubernetes.io/name: resource-pool-manager
     spec:
       securityContext:
         runAsNonRoot: true
@@ -32,7 +32,10 @@ spec:
         args: []
         image: alert-receiver:latest
         name: alert-receiver
-        ports: []
+        ports:
+        - containerPort: 8080
+          name: alert-receiver
+          protocol: TCP
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

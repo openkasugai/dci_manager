@@ -191,7 +191,14 @@ buildah-push: ## Push image with the manager.
 build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
 	mkdir -p dist
 	cd config/manager && $(KUSTOMIZE) edit set image controller=${IMG}
-	$(KUSTOMIZE) build config/default > dist/install.yaml
+	@if [[ "$${BUILD_INSTALLER_INCLUDE_ALERT_RECEIVER}" == "true" ]]; then \
+		cd config/alert-receiver/receiver && $(KUSTOMIZE) edit set image alert-receiver=${ALERT_RECEIVER_IMG}; \
+	fi
+	$(KUSTOMIZE) build $${BUILD_INSTALLER_KUSTOMIZE_PATH:-config/default} > dist/install.yaml
+
+.PHONY: build-installer-alert-receiver
+build-installer-alert-receiver: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment (with alert-receiver overlay).
+	BUILD_INSTALLER_INCLUDE_ALERT_RECEIVER=true BUILD_INSTALLER_KUSTOMIZE_PATH=config/overlays/alert-receiver $(MAKE) build-installer
 
 ##@ Deployment
 
@@ -553,3 +560,19 @@ PATH_CREATE_HELM_SCRIPT ?= $(shell pwd)/helm/create-helm.sh
 .PHONY: helmchart
 helmchart: $(PATH_CREATE_HELM_SCRIPT)
 	$<
+
+HELM_VERSION ?= v3.17.0
+HELM_RELEASE_NAME ?= resource-pool-manager
+HELM_RELEASE_NAMESPACE ?= resource-pool-manager-system
+
+.PHONY: install-helm
+install-helm: ## Install Helm locally if needed.
+	@command -v helm >/dev/null 2>&1 || (curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | DESIRED_VERSION=$(HELM_VERSION) bash)
+
+.PHONY: helm-deploy
+helm-deploy: helmchart ## Deploy chart to the current Kubernetes cluster.
+	helm upgrade --install $(HELM_RELEASE_NAME) ./dist/chart --create-namespace --namespace $(HELM_RELEASE_NAMESPACE)
+
+.PHONY: helm-status
+helm-status: ## Show Helm release status.
+	helm status $(HELM_RELEASE_NAME) --namespace $(HELM_RELEASE_NAMESPACE)

@@ -4,8 +4,8 @@ set -euo pipefail
 # ===== 0) Variables =====
 A_URL="http://localhost:30100" # Grafana-A endpoint URL
 B_URL="http://localhost:30001" # Grafana-B endpoint URL
-A_TOKEN=your_Grafana-A_token # API token for Grafana-A
-B_TOKEN=your_Grafana-B_token # API token for Grafana-B
+A_TOKEN="Bearer dummy-grafana-a-token" # API token for Grafana-A
+B_TOKEN="Bearer dummy-grafana-b-token" # API token for Grafana-B
 
 ORG_A=()
 ORG_B=()

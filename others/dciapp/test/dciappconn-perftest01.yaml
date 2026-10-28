@@ -29,8 +29,8 @@ spec:
         name: dciapp-perftest-conn-x
         namespace: dci
     externalSubsets:
-    - rtsp://208.127.121.244:8554
-    - rtsp://208.127.121.245:8554
+    - rtsp://203.0.113.244:8554
+    - rtsp://203.0.113.245:8554
   outputEndpoint:
     internal:
       deploymentRef:

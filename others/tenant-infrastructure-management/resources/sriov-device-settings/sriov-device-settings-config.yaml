@@ -37,60 +37,105 @@ data:
     data:
       sriov_device_setting.sh: |
         #!/usr/bin/env bash
-        echo "Start sriov_device_setting.sh"
+        
+        set -o pipefail
+        
+        log() {
+          level="$1"; shift
+          # add timestamp
+          printf '[%s] %s %s\n' "$level" "$(date -Is)" "$*"
+        }
+        
+        log INFO "Start sriov_device_setting.sh"
+        
         while true
         do
-            # 1. 事前準備
-            # 1.1 既存のRDMA Shared Device Pluginのリソース設定を取得
-            CONFIG_JSON=$(kubectl get nicclusterpolicies.mellanox.com nic-cluster-policy \
-            -o jsonpath='{.spec.rdmaSharedDevicePlugin.config}' )
-
-            #1.2 更新用のRDMAリソース設定を保持
-            UPDATED_CONFIG="${CONFIG_JSON}"
-
-            #1.3 SriovNetworkNodePolicyの文字列を初期化
+            # 1. Preparations
+            # 1.1 Initialize the string for SriovNetworkNodePolicy
             ALL_POLICIES=""
 
-            # 1.4 RunningになっているmofedドライバのPodの一覧を取得
-            PODS=`kubectl get pods -A -o wide | grep mofed | grep Running | grep 1/1 | sed -e 's/ \+/ /g' | cut -d ' ' -f 2`
-
+            # 1.2 Retrieve a list of Pods running the mofed driver
+            PODS=$(kubectl get pods -A -o wide | grep mofed | grep Running | grep 1/1 | sed -e 's/ \+/ /g' | cut -d ' ' -f 2)
+        
+            if [ $? -ne 0 ]; then
+                log WARN "Failed to get mofed pods"
+                sleep 60
+                continue
+            fi
+        
             for POD in $PODS
             do
-                # 2. Podの配備されたノードを取得
-                NODE=$(kubectl get pod -n nvidia-network-operator ${POD} -o json | jq -r '.spec.nodeName')
-
-                # 3. 各ノードに対し、SriovNetworkNodePolicyが定義されているか確認し、
-                kubectl get sriovnetworknodepolicy -A -o jsonpath='{range .items[*]}{.spec.nodeSelector}{"\n"}{end}' | grep "${NODE}"
-                if [ $? -eq 0 ] ; then
-                    echo "${NODE} is skipped."
+                # 2. Retrieve the nodes on which the Pod is deployed
+                NODE=$(kubectl get pod -n nvidia-network-operator ${POD} -o jsonpath='{.spec.nodeName}')
+        
+                if [ $? -ne 0 ] || [ -z "${NODE}" ]; then
+                    log WARN "Failed to get node name from ${POD}"
                     continue
+                fi
+        
+                # 3. Verify that a SriovNetworkNodePolicy is defined for each node
+                POLICY_OUTPUT=$(kubectl get sriovnetworknodepolicy -n nvidia-network-operator "nic-policy-${NODE}" -o json 2>&1)
+                
+                RET=$?
+                
+                # 3.1 Skip if SriovNetworkNodePolicy already exists
+                if [ $RET -eq 0 ]; then
+                    log INFO "SriovNetworkNodePolicy already exists. ${NODE} is skipped."
+                    continue
+                fi
+                
+                echo "${POLICY_OUTPUT}" | grep -q "NotFound"
+                
+                # 3.2 If it does not exist, create a new one; if the retrieval failed, skip it.
+                if [ $? -eq 0 ]; then
+                    log INFO "${NODE}: policy not found. Creating new policy."
                 else
-                    # 4. まだSriovNetworkNodePolicyが定義されていなければ、定義する(=VFを作成する)
-                    # 4.1. ノード上のアプリデータ用のNICを取得
-                    NIC1=$(kubectl get node "${NODE}" -o jsonpath='{.metadata.labels.node\.cluster\.x-k8s\.io/appdata-interface-name}')
-                    if [ -z "${NIC1}" ] ; then
-                        echo "No Appdata Interface. ${NODE} is skipped."
-                        continue
-                    fi
-
-                    # 4.2. ip link上のインタフェース名を取得
-                    NIC2=`kubectl exec -i -n nvidia-network-operator ${POD} -c mofed-container -- ip link show ${NIC1} | head -1 | cut -d ' ' -f 2 | cut -d : -f 1`
-
-                    # 4.3. 当該NICのVendorIDを取得(冒頭の"0x"は削除)
-                    VENDOR=$(kubectl exec -i -n nvidia-network-operator ${POD} -c mofed-container -- cat /sys/class/net/${NIC2}/device/vendor | sed 's/^0x//')
-
-                    # 4.4. 当該NICの最大VF数を取得
-                    MAX_VF_NUM=16
-                    if kubectl exec -i -n nvidia-network-operator ${POD} -c mofed-container -- test -f /sys/class/net/${NIC2}/device/sriov_totalvfs ; then
-                        MAX_VF_NUM=`kubectl exec -i -n nvidia-network-operator ${POD} -c mofed-container -- cat /sys/class/net/${NIC2}/device/sriov_totalvfs`
-                    else
-                        echo "/sys/class/net/${NIC2}/device/sriov_totalvfs is not found.Setting default value(${MAX_VF_NUM})"
-                    fi
-
-                    echo "Node: ${NODE}, NIC:${NIC1}(${NIC2}), VendorID: ${VENDOR}, Max VF: ${MAX_VF_NUM}"
-
-                    # 4.5. SriovNetworkNodePolicyの定義を、未作成ノードの分だけ作成
-                    ALL_POLICIES+=$(cat <<EOF
+                    log WARN "Failed to get policy for ${NODE}. ${NODE} is skipped."
+                    log WARN "${POLICY_OUTPUT}"
+                    continue
+                fi
+        
+                # 4. If SriovNetworkNodePolicy has not yet been defined, define it (i.e., create a VF).
+                # 4.1 Obtain a NIC for app data on the node
+                NIC1=$(kubectl get node "${NODE}" -o jsonpath='{.metadata.labels.node\.cluster\.x-k8s\.io/appdata-interface-name}')
+                if [ $? -ne 0 ] || [ -z "${NIC1}" ]; then
+                    log WARN "No Appdata Interface. ${NODE} is skipped."
+                    continue
+                fi
+        
+                # 4.2 Retrieving Interface Names Using `ip link`
+                NIC2=$(kubectl exec -i -n nvidia-network-operator ${POD} -c mofed-container -- ip link show ${NIC1} | head -1 | cut -d ' ' -f 2 | cut -d : -f 1)
+        
+                RET=$?
+        
+                if [ ${RET} -ne 0 ] || [ -z "${NIC2}" ]; then
+                  log WARN "Failed to get PF. NODE=${NODE} NIC1=${NIC1}. ${NODE} is skipped."
+                  continue
+                fi
+        
+                # 4.3 Retrieve the Vendor ID for the NIC (remove the leading “0x”)
+                VENDOR=$(kubectl exec -i -n nvidia-network-operator ${POD} -c mofed-container -- cat /sys/class/net/${NIC2}/device/vendor | sed 's/^0x//')
+        
+                RET=$?
+        
+                if [ ${RET} -ne 0 ] || [ -z "${VENDOR}" ]; then
+                  log WARN "Failed to get VendorID. ${NODE} is skipped."
+                  continue
+                fi
+        
+                # 4.4 Set the maximum number of VFs for the NIC
+                MAX_VF_NUM=32
+        
+                # 4.5 Validity Check
+                if [ -z "${NODE}" ] || [ -z "${NIC1}" ] || [ -z "${NIC2}" ] || [ -z "${VENDOR}" ]; then
+                    log WARN "Invalid parameter detected. Skip policy generation."
+                    continue
+                fi
+        
+                echo "Node:${NODE} NIC:${NIC1}(${NIC2}) Vendor:${VENDOR} MaxVF:${MAX_VF_NUM}"
+        
+                # 4.6 Create a definition for `SriovNetworkNodePolicy` for each node that has not yet been created
+                ALL_POLICIES+=$(cat <<EOF
 
         apiVersion: sriovnetwork.openshift.io/v1
         kind: SriovNetworkNodePolicy
@@ -111,58 +156,31 @@ data:
           isRdma: true
           resourceName: sriov_rdma
         ---
-
+        
         EOF
-                    )
-
-                    #5. 新しいvendorIDが確認された場合は、RDMAリソース設定を更新する
-                    #5.1 既存の設定に取得したvendorIDが設定済みかチェック
-                    if echo "${UPDATED_CONFIG}" | jq -e --arg v "${VENDOR}" '.configList[0].selectors.vendors | index($v)' >/dev/null; then
-                        echo "Vendor ${VENDOR} is already present. Nothing to do."
-                    else
-                        echo "Vendor NOT found"
-                        #4.2 新しいvendorIDをリストに追加したJSONを作成
-                        UPDATED_CONFIG=$(echo "$UPDATED_CONFIG" \
-                            | jq --arg v "${VENDOR}" '.configList[0].selectors.vendors += [$v]')
-                    fi
-                fi
+                )
             done
-
-            # 6. RDMAリソース設定の更新があれば、それを反映させる
-            if ! diff <(echo "$CONFIG_JSON" | jq -S .) <(echo "$UPDATED_CONFIG" | jq -S .) >/dev/null; then
-                echo "Config has changed -> patch required"
-
-                # 6.1 JSON をエスケープして patch 用に整形
-                PATCHED_CONFIG=$(printf '%s' "$UPDATED_CONFIG" | jq -Rs .)
-
-                # 6.2 JSONを反映
-                kubectl patch nicclusterpolicies.mellanox.com nic-cluster-policy --type='json' \
-                -p="[
-                    {
-                        \"op\": \"replace\",
-                        \"path\": \"/spec/rdmaSharedDevicePlugin/config\",
-                        \"value\": $PATCHED_CONFIG
-                    }
-                ]"
-
-                # 6.3 RDMA Shared Device Pluginをリスタート
-                kubectl rollout restart ds rdma-shared-dp-ds -n nvidia-network-operator
-            else
-                echo "No changes -> skip patch"
-            fi
-
-            #7. SriovNetworkNodePolicyの追記があれば、それを反映させる
+      
+            # 5. If there are any additions to SriovNetworkNodePolicy, incorporate them
             if [[ -n "${ALL_POLICIES}" ]]; then
-                echo "New SriovNetworkNodePolicy is generated. Apply required"
-                echo ${ALL_POLICIES}
+                log INFO "New SriovNetworkNodePolicy is generated. Apply required"
+                log INFO "${ALL_POLICIES}"
                 echo "${ALL_POLICIES}" | kubectl apply -f -
+        
+                if [ $? -ne 0 ]; then
+                    log WARN "Failed to apply SriovNetworkNodePolicy"
+                    sleep 60
+                    continue
+                fi
+        
+                log INFO "Apply success"
             else
                 echo "No changes -> skip apply"
             fi
-
+        
             sleep 60
         done
-        echo "Finish sriov_device_setting.sh"
+        log INFO "Finish sriov_device_setting.sh"
   sriov-device-settings-job.yaml: |
     apiVersion: batch/v1
     kind: Job
@@ -181,7 +199,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: sriov-device-settings-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/script/sriov_device_setting.sh"]
             volumeMounts:
               - name: script-volume

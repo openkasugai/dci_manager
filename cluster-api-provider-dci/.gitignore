@@ -36,5 +36,5 @@ cover_clusterapiprovider.html
 *.tgz
 *.tar
 
-# Helm patch files
-helm/patches/**/*.patch
+# dist directory
+dist/infrastructure-components.yaml

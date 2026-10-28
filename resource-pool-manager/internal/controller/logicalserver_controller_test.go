@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -367,7 +353,48 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 		})
 	})
 
-	Describe("reconfigureGPUs", func() {
+	Describe("handleDRPoweredOff", func() {
+		It("returns wrapped error when applied GPU spec cannot be retrieved", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+
+			ls := &rpmv1.LogicalServer{
+				Status: rpmv1.LogicalServerStatus{
+					CdiID:       nil,
+					AppliedSpec: nil,
+				},
+			}
+
+			_, err := reconciler.handleDRPoweredOff(testCtx, ls)
+			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError("failed to get applied GPU spec: .status.appliedSpec is nil"))
+		})
+
+		It("returns error when .status.requestedSpec is nil", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+
+			ls := &rpmv1.LogicalServer{
+				Status: rpmv1.LogicalServerStatus{
+					CdiID: nil,
+					AppliedSpec: &rpmv1.AppliedSpec{
+						ServerSpec: rpmv1.AppliedServerSpec{
+							GPUs: []rpmv1.AppliedGPUSpec{{
+								Model:    "NVIDIA A100",
+								Num:      1,
+								Required: true,
+							}},
+						},
+					},
+					RequestedSpec: nil,
+				},
+			}
+
+			_, err := reconciler.handleDRPoweredOff(testCtx, ls)
+			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(".status.requestedSpec is nil"))
+		})
+	})
+
+	Describe("reserveCdiGPUs", func() {
 		BeforeEach(func() {
 			Expect(testDB.SetupDB(testdb.TestDBTypeDefault)).To(Succeed())
 		})
@@ -400,7 +427,7 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 
 		It("returns wrapped error when applied GPU spec cannot be retrieved", func() {
 			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
-			cdiID := "90111111-1111-1111-1111-111111111111"
+			cdiID := "99111111-1111-1111-1111-111111111111"
 			createCdi(cdiID)
 
 			ls := &rpmv1.LogicalServer{
@@ -410,14 +437,14 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 				},
 			}
 
-			err := reconciler.reconfigureGPUs(testCtx, ls)
+			err := reconciler.reserveCdiGPUs(testCtx, ls, SpecNumIncreased)
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("failed to get applied GPU spec"))
+			Expect(err).To(MatchError("failed to get applied GPU spec: .status.appliedSpec is nil"))
 		})
 
 		It("returns error when .status.requestedSpec is nil", func() {
 			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
-			cdiID := "90222222-2222-2222-2222-222222222222"
+			cdiID := "99222222-2222-2222-2222-222222222222"
 			createCdi(cdiID)
 
 			ls := &rpmv1.LogicalServer{
@@ -429,9 +456,6 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 								Model:    "NVIDIA A100",
 								Num:      1,
 								Required: true,
-								Assignments: []rpmv1.GPUAssignment{{
-									UUID: "uuid-1",
-								}},
 							}},
 						},
 					},
@@ -439,14 +463,209 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 				},
 			}
 
-			err := reconciler.reconfigureGPUs(testCtx, ls)
+			err := reconciler.reserveCdiGPUs(testCtx, ls, SpecNumIncreased)
 			Expect(err).To(HaveOccurred())
 			Expect(err).To(MatchError(".status.requestedSpec is nil"))
 		})
 
-		It("returns error when GPU resource name cannot be mapped back to UUID", func() {
+		It("initializes selected CDI resource when it is nil", func() {
 			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
-			cdiID := "90333333-3333-3333-3333-333333333333"
+			cdiID := "99333333-3333-3333-3333-333333333333"
+			createCdi(cdiID)
+
+			box := &model.TCdiBox{CdiID: cdiID, Status: model.StatusNormal}
+			Expect(query.Q.TCdiBox.WithContext(testCtx).Create(box)).To(Succeed())
+
+			resUUID := "30000000-00000000-00000000-00000931"
+			Expect(query.Q.TCdiGpu.WithContext(testCtx).Create(&model.TCdiGpu{
+				ResUUID: resUUID,
+				ResName: "gpu1",
+				CdiID:   cdiID,
+				BoxID:   box.ID,
+				UUID:    "uuid-new-1",
+				Status:  model.StatusNormal,
+			})).To(Succeed())
+
+			ctrlMock := gomock.NewController(GinkgoT())
+			DeferCleanup(ctrlMock.Finish)
+			cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
+
+			expectedRequestResourceList := &protocdi.ResourceListRequest{
+				ProductInfo:    defaultCdiProductInfo(),
+				CdiInfo:        CdiInfoForCdi1(),
+				GroupName:      "grp1",
+				ExtraParameter: defaultCdiExtraParameter(),
+			}
+			returnResponseResourceList := &protocdi.ResourceListReply{
+				Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
+				Data: `{
+					"resources": [{
+						"res_uuid": "30000000-00000000-00000000-00000931",
+						"res_type": "gpu",
+						"res_name": "gpu1",
+						"res_status": 3,
+						"res_op_status": "0"
+					}]
+				}`,
+			}
+			registerCdiResourceListExpectation(testCtx, cdiclient, expectedRequestResourceList, returnResponseResourceList)
+
+			expectedRequestResourceShow := &protocdi.ResourceShowRequest{
+				ProductInfo:    defaultCdiProductInfo(),
+				CdiInfo:        CdiInfoForCdi1(),
+				ResourceName:   "gpu1",
+				ExtraParameter: defaultCdiExtraParameter(),
+			}
+			returnResponseResourceShow := &protocdi.ResourceShowReply{
+				Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
+				Data: `{
+					"res_uuid": "30000000-00000000-00000000-00000931",
+					"res_type": "gpu",
+					"res_name": "gpu1",
+					"res_status": 3,
+					"res_op_status": "0",
+					"resspecs": [{
+						"resspec_uuid": "30000000-00000000-00000000-00000931",
+						"resspec_productname": "gpu",
+						"resspec_model": "NVIDIA A100",
+						"resspec_vendor": "NVIDIA"
+					}]
+				}`,
+			}
+			registerCdiResourceShowExpectation(testCtx, cdiclient, expectedRequestResourceShow, returnResponseResourceShow)
+			setCdiClient(reconciler, defaultPhysicalInfraID, cdiclient)
+
+			ls := &rpmv1.LogicalServer{
+				Status: rpmv1.LogicalServerStatus{
+					CdiID: &cdiID,
+					RequestedSpec: &rpmv1.RequestedSpec{
+						ServerSpec: rpmv1.ServerSpec{
+							GPU: &rpmv1.GPUSpec{Model: "NVIDIA A100", Num: 1},
+						},
+					},
+					AppliedSpec: &rpmv1.AppliedSpec{
+						ServerSpec:          rpmv1.AppliedServerSpec{GPUs: nil},
+						SelectedCdiResource: nil,
+					},
+				},
+			}
+
+			err := reconciler.reserveCdiGPUs(testCtx, ls, SpecNumIncreased)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ls.Status.AppliedSpec.SelectedCdiResource).NotTo(BeNil())
+			Expect(ls.Status.AppliedSpec.SelectedCdiResource.GPUs).To(HaveLen(1))
+			Expect(ls.Status.AppliedSpec.SelectedCdiResource.GPUs[0].Name).To(Equal("gpu1"))
+		})
+	})
+
+	Describe("commitGPUReconfiguration", func() {
+		BeforeEach(func() {
+			Expect(testDB.SetupDB(testdb.TestDBTypeDefault)).To(Succeed())
+		})
+
+		AfterEach(func() {
+			Expect(testDB.DeleteDB()).To(Succeed())
+		})
+
+		createCdi := func(cdiID string) {
+			Expect(query.Q.TLocation.WithContext(testCtx).Create(&model.TLocation{
+				PhysicalInfraID: defaultPhysicalInfraID,
+				Location:        "dc1",
+			})).To(Succeed())
+
+			productInfoBytes, err := json.Marshal(defaultCdiProductInfo())
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(query.Q.TCdi.WithContext(testCtx).Create(&model.TCdi{
+				CdiID:           cdiID,
+				CdiName:         "cdi-gpu",
+				Location:        "dc1",
+				RemoteHost:      CdiInfoForCdi1().RemoteHost,
+				RemoteUser:      CdiInfoForCdi1().RemoteUser,
+				GroupName:       "grp1",
+				Status:          model.StatusNormal,
+				ProductInfo:     string(productInfoBytes),
+				ExtraParameters: defaultCdiExtraParameter(),
+			})).To(Succeed())
+		}
+
+		It("returns wrapped error when applied GPU spec cannot be retrieved", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+			cdiID := "99411111-1111-1111-1111-111111111111"
+			createCdi(cdiID)
+
+			ls := &rpmv1.LogicalServer{
+				Status: rpmv1.LogicalServerStatus{
+					CdiID:       &cdiID,
+					AppliedSpec: nil,
+				},
+			}
+
+			err := reconciler.commitGPUReconfiguration(testCtx, ls)
+			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError("failed to get applied GPU spec: .status.appliedSpec is nil"))
+		})
+
+		It("returns error when .status.requestedSpec is nil", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+			cdiID := "99422222-2222-2222-2222-222222222222"
+			createCdi(cdiID)
+
+			ls := &rpmv1.LogicalServer{
+				Status: rpmv1.LogicalServerStatus{
+					CdiID: &cdiID,
+					AppliedSpec: &rpmv1.AppliedSpec{
+						ServerSpec: rpmv1.AppliedServerSpec{
+							GPUs: []rpmv1.AppliedGPUSpec{{
+								Model:    "NVIDIA A100",
+								Num:      1,
+								Required: true,
+							}},
+						},
+					},
+					RequestedSpec: nil,
+				},
+			}
+
+			err := reconciler.commitGPUReconfiguration(testCtx, ls)
+			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(".status.requestedSpec is nil"))
+		})
+
+		It("returns wrapped error when GPU commit parameter build fails", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+			cdiID := "99433333-3333-3333-3333-333333333333"
+			createCdi(cdiID)
+
+			ls := &rpmv1.LogicalServer{
+				Status: rpmv1.LogicalServerStatus{
+					CdiID: &cdiID,
+					RequestedSpec: &rpmv1.RequestedSpec{
+						ServerSpec: rpmv1.ServerSpec{
+							GPU: &rpmv1.GPUSpec{Model: "NVIDIA H100", Num: 1},
+						},
+					},
+					AppliedSpec: &rpmv1.AppliedSpec{
+						ServerSpec: rpmv1.AppliedServerSpec{
+							GPUs: []rpmv1.AppliedGPUSpec{{
+								Model:    "NVIDIA A100",
+								Num:      1,
+								Required: true,
+							}},
+						},
+					},
+				},
+			}
+
+			err := reconciler.commitGPUReconfiguration(testCtx, ls)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to build GPU commit parameter"))
+			Expect(err.Error()).To(ContainSubstring("unsupported GPU spec change"))
+		})
+
+		It("returns error when GPU resource name cannot be mapped back from remove params", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+			cdiID := "99444444-4444-4444-4444-444444444444"
 			createCdi(cdiID)
 
 			ctrlMock := gomock.NewController(GinkgoT())
@@ -476,9 +695,7 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 					LogicalServerID: &lsID,
 					CdiID:           &cdiID,
 					RequestedSpec: &rpmv1.RequestedSpec{
-						ServerSpec: rpmv1.ServerSpec{
-							GPU: &rpmv1.GPUSpec{Model: "NVIDIA A100", Num: 0},
-						},
+						ServerSpec: rpmv1.ServerSpec{GPU: nil},
 					},
 					AppliedSpec: &rpmv1.AppliedSpec{
 						ServerSpec: rpmv1.AppliedServerSpec{
@@ -499,117 +716,9 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 				},
 			}
 
-			err := reconciler.reconfigureGPUs(testCtx, ls)
+			err := reconciler.commitGPUReconfiguration(testCtx, ls)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("GPU resource not found for name: gpu1"))
-		})
-
-		It("initializes selected CDI resource when it is nil", func() {
-			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
-			cdiID := "90444444-4444-4444-4444-444444444444"
-			createCdi(cdiID)
-
-			box := &model.TCdiBox{CdiID: cdiID, Status: model.StatusNormal}
-			Expect(query.Q.TCdiBox.WithContext(testCtx).Create(box)).To(Succeed())
-
-			resUUID := "30000000-00000000-00000000-00000021"
-			Expect(query.Q.TCdiGpu.WithContext(testCtx).Create(&model.TCdiGpu{
-				ResUUID: resUUID,
-				ResName: "gpu1",
-				CdiID:   cdiID,
-				BoxID:   box.ID,
-				UUID:    "uuid-new",
-				Status:  model.StatusNormal,
-			})).To(Succeed())
-
-			ctrlMock := gomock.NewController(GinkgoT())
-			DeferCleanup(ctrlMock.Finish)
-			cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
-
-			expectedRequestResourceList := &protocdi.ResourceListRequest{
-				ProductInfo:    defaultCdiProductInfo(),
-				CdiInfo:        CdiInfoForCdi1(),
-				GroupName:      "grp1",
-				ExtraParameter: defaultCdiExtraParameter(),
-			}
-			returnResponseResourceList := &protocdi.ResourceListReply{
-				Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
-				Data: `{
-					"resources": [{
-						"res_uuid": "30000000-00000000-00000000-00000021",
-						"res_type": "gpu",
-						"res_name": "gpu1",
-						"res_status": 3,
-						"res_op_status": "0"
-					}]
-				}`,
-			}
-			registerCdiResourceListExpectation(testCtx, cdiclient, expectedRequestResourceList, returnResponseResourceList)
-
-			expectedRequestResourceShow := &protocdi.ResourceShowRequest{
-				ProductInfo:    defaultCdiProductInfo(),
-				CdiInfo:        CdiInfoForCdi1(),
-				ResourceName:   "gpu1",
-				ExtraParameter: defaultCdiExtraParameter(),
-			}
-			returnResponseResourceShow := &protocdi.ResourceShowReply{
-				Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
-				Data: `{
-					"res_uuid": "30000000-00000000-00000000-00000021",
-					"res_type": "gpu",
-					"res_name": "gpu1",
-					"res_status": 3,
-					"res_op_status": "0",
-					"resspecs": [{
-						"resspec_uuid": "30000000-00000000-00000000-00000021",
-						"resspec_productname": "gpu",
-						"resspec_model": "NVIDIA A100",
-						"resspec_vendor": "NVIDIA"
-					}]
-				}`,
-			}
-			registerCdiResourceShowExpectation(testCtx, cdiclient, expectedRequestResourceShow, returnResponseResourceShow)
-
-			expectedRequestCardScaling := &protocdi.CardScalingRequest{
-				ProductInfo:    defaultCdiProductInfo(),
-				CdiInfo:        CdiInfoForCdi1(),
-				GroupName:      "grp1",
-				MachineName:    "machine2",
-				ExtraParameter: defaultCdiExtraParameter(),
-				ResourceModifyRequests: []*protocdi.ResourceModifyRequests{
-					{Op: cl.PAPICdiCardScalingOpAdd, ResourceName: "gpu1"},
-				},
-			}
-			returnResponseCardScaling := &protocdi.CardScalingReply{
-				Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
-			}
-			registerCdiCardScalingExpectation(testCtx, cdiclient, expectedRequestCardScaling, returnResponseCardScaling)
-			setCdiClient(reconciler, defaultPhysicalInfraID, cdiclient)
-
-			lsID := int32(2)
-			ls := &rpmv1.LogicalServer{
-				Status: rpmv1.LogicalServerStatus{
-					LogicalServerID: &lsID,
-					CdiID:           &cdiID,
-					RequestedSpec: &rpmv1.RequestedSpec{
-						ServerSpec: rpmv1.ServerSpec{
-							GPU: &rpmv1.GPUSpec{Model: "NVIDIA A100", Num: 1},
-						},
-					},
-					AppliedSpec: &rpmv1.AppliedSpec{
-						ServerSpec: rpmv1.AppliedServerSpec{
-							GPUs: []rpmv1.AppliedGPUSpec{{Model: "NVIDIA A100", Required: true}},
-						},
-						SelectedCdiResource: nil,
-					},
-				},
-			}
-
-			err := reconciler.reconfigureGPUs(testCtx, ls)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(ls.Status.AppliedSpec.SelectedCdiResource).NotTo(BeNil())
-			Expect(ls.Status.AppliedSpec.SelectedCdiResource.GPUs).To(HaveLen(1))
-			Expect(ls.Status.AppliedSpec.SelectedCdiResource.GPUs[0].Name).To(Equal("gpu1"))
 		})
 	})
 
@@ -875,6 +984,157 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			Expect(result).To(Equal(ctrl.Result{}))
 			Expect(err).To(HaveOccurred())
 			Expect(err).To(MatchError("current tenant logical infra ref is nil"))
+		})
+	})
+
+	Describe("handleDeleteOnInitial", func() {
+		It("returns wrapped error when removing VM annotation from host fails", func() {
+			mockClient := &controlledPatchErrorClient{Client: k8sClient, errorMode: patchErrorOnPatch}
+			reconciler := newLogicalServerReconcilerEnvtest(mockClient, mockClient.Scheme())
+
+			hostLS := &rpmv1.LogicalServer{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "host-for-delete-on-initial",
+					Namespace: "dcirpm",
+					Annotations: map[string]string{
+						rpmv1.AnnotationKeyVms: `[{"cluster":"default/my-cluster","logical-server":"dcirpm/worker-vm-on-initial","role":"Worker"}]`,
+					},
+				},
+				Spec: rpmv1.LogicalServerSpec{
+					TenantLogicalInfraRef: &corev1.ObjectReference{
+						Namespace: "default",
+						Name:      "my-cluster",
+					},
+					Role: rpmv1.RoleTypeHostForVMWorker,
+					ServerSpec: rpmv1.ServerSpec{
+						Type: rpmv1.ReqServerTypeCOTS,
+					},
+				},
+			}
+			Expect(k8sClient.Create(testCtx, hostLS)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(testCtx, hostLS)
+			})
+
+			hostLS.Status = rpmv1.LogicalServerStatus{
+				AppliedSpec: &rpmv1.AppliedSpec{
+					Type: rpmv1.AppliedServerTypeCOTS,
+					Role: rpmv1.RoleTypeHostForVMWorker,
+				},
+			}
+			Expect(k8sClient.Status().Update(testCtx, hostLS)).To(Succeed())
+
+			ls := &rpmv1.LogicalServer{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "worker-vm-on-initial",
+					Namespace: "dcirpm",
+					UID:       types.UID("99999999-9999-9999-9999-999999999999"),
+				},
+				Spec: rpmv1.LogicalServerSpec{
+					ServerSpec: rpmv1.ServerSpec{
+						Type: rpmv1.ReqServerTypeVM,
+					},
+				},
+			}
+
+			result, err := reconciler.handleDeleteOnInitial(testCtx, ls)
+			Expect(result).To(Equal(ctrl.Result{}))
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to remove VM annotation from host"))
+		})
+	})
+
+	Describe("removeVMAnnotationFromHosts", func() {
+		It("returns wrapped error when listing logical servers fails", func() {
+			mockClient := &errorListClient{Client: k8sClient}
+			reconciler := newLogicalServerReconcilerEnvtest(mockClient, mockClient.Scheme())
+
+			err := reconciler.removeVMAnnotationFromHosts(testCtx, "dcirpm/worker-vm-on-initial")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to list logical servers"))
+		})
+
+		It("returns wrapped error when getting VMs annotation fails", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+
+			hostLS := &rpmv1.LogicalServer{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "host-invalid-vms-annotation-for-remove-from-hosts",
+					Namespace: "dcirpm",
+					Annotations: map[string]string{
+						rpmv1.AnnotationKeyVms: "{invalid-json",
+					},
+				},
+				Spec: rpmv1.LogicalServerSpec{
+					TenantLogicalInfraRef: &corev1.ObjectReference{
+						Namespace: "default",
+						Name:      "my-cluster",
+					},
+					Role: rpmv1.RoleTypeHostForVMWorker,
+					ServerSpec: rpmv1.ServerSpec{
+						Type: rpmv1.ReqServerTypeCOTS,
+					},
+				},
+			}
+			Expect(k8sClient.Create(testCtx, hostLS)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(testCtx, hostLS)
+			})
+
+			hostLS.Status = rpmv1.LogicalServerStatus{
+				AppliedSpec: &rpmv1.AppliedSpec{
+					Type: rpmv1.AppliedServerTypeCOTS,
+					Role: rpmv1.RoleTypeHostForVMWorker,
+				},
+			}
+			Expect(k8sClient.Status().Update(testCtx, hostLS)).To(Succeed())
+
+			err := reconciler.removeVMAnnotationFromHosts(testCtx, "dcirpm/worker-vm-on-initial")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to get VMs annotation of"))
+			Expect(err.Error()).To(ContainSubstring(hostLS.Name))
+		})
+
+		It("returns wrapped error when removing VM annotation from host fails", func() {
+			mockClient := &controlledPatchErrorClient{Client: k8sClient, errorMode: patchErrorOnPatch}
+			reconciler := newLogicalServerReconcilerEnvtest(mockClient, mockClient.Scheme())
+
+			hostLS := &rpmv1.LogicalServer{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "host-remove-vm-annotation-fail-for-remove-from-hosts",
+					Namespace: "dcirpm",
+					Annotations: map[string]string{
+						rpmv1.AnnotationKeyVms: `[{"cluster":"default/my-cluster","logical-server":"dcirpm/worker-vm-on-initial","role":"Worker"}]`,
+					},
+				},
+				Spec: rpmv1.LogicalServerSpec{
+					TenantLogicalInfraRef: &corev1.ObjectReference{
+						Namespace: "default",
+						Name:      "my-cluster",
+					},
+					Role: rpmv1.RoleTypeHostForVMWorker,
+					ServerSpec: rpmv1.ServerSpec{
+						Type: rpmv1.ReqServerTypeCOTS,
+					},
+				},
+			}
+			Expect(k8sClient.Create(testCtx, hostLS)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(testCtx, hostLS)
+			})
+
+			hostLS.Status = rpmv1.LogicalServerStatus{
+				AppliedSpec: &rpmv1.AppliedSpec{
+					Type: rpmv1.AppliedServerTypeCOTS,
+					Role: rpmv1.RoleTypeHostForVMWorker,
+				},
+			}
+			Expect(k8sClient.Status().Update(testCtx, hostLS)).To(Succeed())
+
+			err := reconciler.removeVMAnnotationFromHosts(testCtx, "dcirpm/worker-vm-on-initial")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to remove VM annotation from host"))
+			Expect(err.Error()).To(ContainSubstring(hostLS.Name))
 		})
 	})
 
@@ -1903,6 +2163,39 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("CPU, Memory, Storage specs must be specified for VM LogicalServer: vm1"))
 		})
+
+		It("skips VM entries that are not found and continues calculation", func() {
+			r := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+			hostLS := &rpmv1.LogicalServer{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						rpmv1.AnnotationKeyVms: `[{"logical-server":"dcirpm/missing-vm"}]`,
+					},
+				},
+			}
+			vmLS := &rpmv1.LogicalServer{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "vm-target",
+					Namespace: "dcirpm",
+				},
+				Spec: rpmv1.LogicalServerSpec{
+					Role: rpmv1.RoleTypeWorker,
+					ServerSpec: rpmv1.ServerSpec{
+						Type:       rpmv1.ReqServerTypeVM,
+						MinCPU:     ptr.To[int32](2),
+						MinMemory:  ptr.To[int32](4096),
+						MinStorage: ptr.To[int32](64),
+					},
+				},
+			}
+
+			sumCPU, sumMemory, sumStorage, conflict, err := r.sumVMResourcesAndCheckConflict(testCtx, hostLS, vmLS)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(conflict).To(BeFalse())
+			Expect(sumCPU).To(Equal(int32(2)))
+			Expect(sumMemory).To(Equal(int32(4096)))
+			Expect(sumStorage).To(Equal(int32(64)))
+		})
 	})
 
 	Describe("evaluateCdiGPU", func() {
@@ -2669,7 +2962,7 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			mockClient := &errorListClient{Client: k8sClient}
 			r := newLogicalServerReconcilerEnvtest(mockClient, mockClient.Scheme())
 
-			err := r.kubeadmJoinRequest(testCtx, "worker-system-id", tliRef, "dc1")
+			err := r.kubeadmJoinRequest(testCtx, "worker-system-id", tliRef, nil, "dc1")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to list control plane LogicalServers"))
 		})
@@ -2681,7 +2974,7 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			}
 			r := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
 
-			err := r.kubeadmJoinRequest(testCtx, "worker-system-id", tliRef, "dc1")
+			err := r.kubeadmJoinRequest(testCtx, "worker-system-id", tliRef, nil, "dc1")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("no control plane logical server found in the TenantLogicalInfra"))
 		})
@@ -2711,9 +3004,44 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 				_ = k8sClient.Delete(testCtx, cpLS)
 			})
 
-			err := r.kubeadmJoinRequest(testCtx, "worker-system-id", tliRef, "dc1")
+			err := r.kubeadmJoinRequest(testCtx, "worker-system-id", tliRef, nil, "dc1")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("no MaasMachineID found in control planes in TenantLogicalInfra"))
+		})
+
+		It("returns error when CNI IP address is not set", func() {
+			tliRef := &corev1.ObjectReference{
+				Namespace: "default",
+				Name:      "my-cluster",
+			}
+			r := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+
+			cpMachineID := "cp-system-id"
+			cpLS := &rpmv1.LogicalServer{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "cp-with-maas-id",
+					Namespace: "dcirpm",
+				},
+				Spec: rpmv1.LogicalServerSpec{
+					TenantLogicalInfraRef: tliRef,
+					Role:                  rpmv1.RoleTypeControlPlane,
+					ServerSpec: rpmv1.ServerSpec{
+						Type: rpmv1.ReqServerTypeCOTS,
+					},
+				},
+			}
+			Expect(k8sClient.Create(testCtx, cpLS)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(testCtx, cpLS)
+			})
+			cpLS.Status = rpmv1.LogicalServerStatus{
+				MaasMachineID: &cpMachineID,
+			}
+			Expect(k8sClient.Status().Update(testCtx, cpLS)).To(Succeed())
+
+			err := r.kubeadmJoinRequest(testCtx, "worker-system-id", tliRef, nil, "dc1")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("CNI IP address is not set in logical server's status"))
 		})
 	})
 
@@ -3368,96 +3696,39 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 		})
 	})
 
-	Describe("buildGPUReconfigurationParams", func() {
-		It("returns error when removing GPU assignments fails to resolve resource name", func() {
-			reconciler := &LogicalServerReconciler{}
-			oldSpec := &rpmv1.GPUSpec{
-				Model: "NVIDIA A100",
-				Num:   2,
-				Assignments: []rpmv1.GPUAssignment{
-					{UUID: "uuid-1"},
-					{UUID: "uuid-2"},
-				},
-			}
-			newSpec := &rpmv1.GPUSpec{
-				Model: "NVIDIA A100",
-				Num:   2,
-				Assignments: []rpmv1.GPUAssignment{
-					{UUID: "uuid-1"},
-				},
-			}
-			gpuIDs := []rpmv1.CdiResourceIdentity{
-				{UUID: "uuid-1", Name: "gpu-1"},
-			}
-
-			_, err := reconciler.buildGPUReconfigurationParams(testCtx, oldSpec, newSpec, gpuIDs, &model.TCdi{})
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("failed to find GPU resource name for assigned UUID"))
-		})
-
-		It("returns error when adding replacement GPUs fails after assignment removal", func() {
-			reconciler := &LogicalServerReconciler{}
-			Expect(testDB.SetupDB(testdb.TestDBTypeDefault)).To(Succeed())
-			DeferCleanup(func() {
-				Expect(testDB.DeleteDB()).To(Succeed())
-			})
-
-			oldSpec := &rpmv1.GPUSpec{
-				Model: "NVIDIA A100",
-				Num:   2,
-				Assignments: []rpmv1.GPUAssignment{
-					{UUID: "uuid-1"},
-					{UUID: "uuid-2"},
-				},
-			}
-			newSpec := &rpmv1.GPUSpec{
-				Model: "NVIDIA A100",
-				Num:   2,
-				Assignments: []rpmv1.GPUAssignment{
-					{UUID: "uuid-1"},
-				},
-			}
-			gpuIDs := []rpmv1.CdiResourceIdentity{
-				{UUID: "uuid-1", Name: "gpu-1"},
-				{UUID: "uuid-2", Name: "gpu-2"},
-			}
-
-			_, err := reconciler.buildGPUReconfigurationParams(testCtx, oldSpec, newSpec, gpuIDs, &model.TCdi{Location: "missing-location"})
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("failed to select CDI resource for adding GPUs"))
-		})
-
+	Describe("searchGPUsToReserve", func() {
 		It("returns unsupported GPU spec change error for unhandled compare result", func() {
 			reconciler := &LogicalServerReconciler{}
-			oldSpec := &rpmv1.GPUSpec{
-				Model: "NVIDIA H100",
-				Num:   1,
-			}
-			newSpec := &rpmv1.GPUSpec{
-				Model: "NVIDIA A100",
-				Num:   1,
-			}
+			oldSpec := &rpmv1.GPUSpec{Model: "NVIDIA A100", Num: 1}
+			newSpec := &rpmv1.GPUSpec{Model: "NVIDIA H100", Num: 1}
 
-			_, err := reconciler.buildGPUReconfigurationParams(testCtx, oldSpec, newSpec, nil, &model.TCdi{})
+			_, err := reconciler.searchGPUsToReserve(testCtx, oldSpec, newSpec, SpecModelChanged, nil)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("unsupported GPU spec change"))
+			Expect(err.Error()).To(ContainSubstring("model changed"))
+		})
+
+		It("returns nil when numToAdd is zero", func() {
+			reconciler := &LogicalServerReconciler{}
+			oldSpec := &rpmv1.GPUSpec{Model: "NVIDIA A100", Num: 2}
+			newSpec := &rpmv1.GPUSpec{Model: "NVIDIA A100", Num: 2}
+
+			gpus, err := reconciler.searchGPUsToReserve(testCtx, oldSpec, newSpec, SpecNumIncreased, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gpus).To(BeNil())
 		})
 	})
 
-	Describe("buildGPUAddParams", func() {
-		It("returns error when selected GPU count does not match requested count", func() {
-			reconciler := &LogicalServerReconciler{
-				DefaultCdiGrpName: "grp1",
-				PhysicalInfraClients: map[int32]PhysicalInfraClientsType{
-					defaultPhysicalInfraID: {},
-				},
-			}
-
+	Describe("searchUnusedGPUs", func() {
+		BeforeEach(func() {
 			Expect(testDB.SetupDB(testdb.TestDBTypeDefault)).To(Succeed())
-			DeferCleanup(func() {
-				Expect(testDB.DeleteDB()).To(Succeed())
-			})
+		})
 
+		AfterEach(func() {
+			Expect(testDB.DeleteDB()).To(Succeed())
+		})
+
+		createCdi := func(cdiID string) {
 			Expect(query.Q.TLocation.WithContext(testCtx).Create(&model.TLocation{
 				PhysicalInfraID: defaultPhysicalInfraID,
 				Location:        "dc1",
@@ -3466,9 +3737,9 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			productInfoBytes, err := json.Marshal(defaultCdiProductInfo())
 			Expect(err).NotTo(HaveOccurred())
 
-			tCdi := &model.TCdi{
-				CdiID:           "33333333-3333-3333-3333-333333333333",
-				CdiName:         "cdi1",
+			Expect(query.Q.TCdi.WithContext(testCtx).Create(&model.TCdi{
+				CdiID:           cdiID,
+				CdiName:         "cdi-gpu",
 				Location:        "dc1",
 				RemoteHost:      CdiInfoForCdi1().RemoteHost,
 				RemoteUser:      CdiInfoForCdi1().RemoteUser,
@@ -3476,7 +3747,13 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 				Status:          model.StatusNormal,
 				ProductInfo:     string(productInfoBytes),
 				ExtraParameters: defaultCdiExtraParameter(),
-			}
+			})).To(Succeed())
+		}
+
+		It("returns selected GPU count mismatch error when selected count differs from requested", func() {
+			reconciler := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+			cdiID := "99511111-1111-1111-1111-111111111111"
+			createCdi(cdiID)
 
 			ctrlMock := gomock.NewController(GinkgoT())
 			DeferCleanup(ctrlMock.Finish)
@@ -3495,9 +3772,40 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			registerCdiResourceListExpectation(testCtx, cdiclient, expectedRequestResourceList, returnResponseResourceList)
 			setCdiClient(reconciler, defaultPhysicalInfraID, cdiclient)
 
-			_, err = reconciler.buildGPUAddParams(testCtx, "NVIDIA A100", -1, tCdi)
+			tCdi, err := dbFindCdiByCdiID(testCtx, cdiID)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = reconciler.searchUnusedGPUs(testCtx, "NVIDIA A100", -1, tCdi)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("selected GPU count mismatch: expected=-1, got=0"))
+		})
+	})
+
+	Describe("buildGPUReconfigurationParams", func() {
+		It("returns error when remove params build fails in assignment removed path", func() {
+			reconciler := &LogicalServerReconciler{}
+			oldSpec := &rpmv1.GPUSpec{
+				Model: "NVIDIA A100",
+				Num:   2,
+				Assignments: []rpmv1.GPUAssignment{
+					{UUID: "uuid-1"},
+					{UUID: "uuid-2"},
+				},
+			}
+			newSpec := &rpmv1.GPUSpec{
+				Model: "NVIDIA A100",
+				Num:   2,
+				Assignments: []rpmv1.GPUAssignment{
+					{UUID: "uuid-1"},
+				},
+			}
+			gpuIDs := []rpmv1.CdiResourceIdentity{
+				{UUID: "uuid-1", Name: "gpu-1"},
+			}
+
+			_, err := reconciler.buildGPUReconfigurationParams(oldSpec, newSpec, gpuIDs)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("failed to find GPU resource name for assigned UUID"))
 		})
 	})
 

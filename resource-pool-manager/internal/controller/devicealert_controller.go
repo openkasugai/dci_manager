@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -24,7 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -44,7 +30,7 @@ type DeviceAlertReconciler struct {
 	// Scheme is the runtime scheme for the Kubernetes API objects
 	Scheme *runtime.Scheme
 	// Recorder is the event recorder for creating Kubernetes events
-	Recorder record.EventRecorder
+	Recorder events.EventRecorder
 	// query instance for DB access created at SetupWithManager
 	query *query.Query
 	// setting for TTL completed second
@@ -74,7 +60,7 @@ const (
 // +kubebuilder:rbac:groups=example.com,resources=devicealerts/finalizers,verbs=update
 
 // Additional rbac
-// +kubebuilder:rbac:groups=core,resources=events,verbs=create;update;patch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -95,7 +81,7 @@ func (r *DeviceAlertReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, nil // already deleted
 	} else if err != nil {
 		err = fmt.Errorf("failed to fetch DeviceAlert: %w", err)
-		r.Recorder.Event(da, corev1.EventTypeWarning, eventReasonDAFetchingFailed, err.Error())
+		r.Recorder.Eventf(da, nil, corev1.EventTypeWarning, eventReasonDAFetchingFailed, "Reconciling", err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -186,7 +172,7 @@ func (r *DeviceAlertReconciler) doReconcile(
 
 	if err != nil {
 		err = fmt.Errorf("failed to execute Reconcile process for state '%s': %w", lastDA.Status.State, err)
-		r.Recorder.Event(da, corev1.EventTypeWarning, eventReason, err.Error())
+		r.Recorder.Eventf(da, nil, corev1.EventTypeWarning, eventReason, "Reconciling", err.Error())
 	}
 
 	return rslt, err
@@ -216,7 +202,7 @@ func (r *DeviceAlertReconciler) reconcileInitial(ctx context.Context, da, lastDA
 	da.Status.State = rpmv1.DeviceAlertStateHandling
 
 	logger.Info("End Successfully initializing DeviceAlert.")
-	r.Recorder.Eventf(da, corev1.EventTypeNormal, eventReasonDAStateInitial,
+	r.Recorder.Eventf(da, nil, corev1.EventTypeNormal, eventReasonDAStateInitial, "Reconciling",
 		"DeviceAlert state changed to %s. Initialization is completed", da.Status.State)
 
 	return ctrl.Result{}, nil
@@ -259,19 +245,19 @@ func (r *DeviceAlertReconciler) reconcileHandling(ctx context.Context, da *rpmv1
 	if existsInCots {
 		// COTS
 		logger.Info("Succeed to handle alert for DeviceAlert of COTS GPU.")
-		r.Recorder.Eventf(da, corev1.EventTypeNormal, eventReasonDAStateHandling,
+		r.Recorder.Eventf(da, nil, corev1.EventTypeNormal, eventReasonDAStateHandling, "Reconciling",
 			"DeviceAlert state changed to %s. Alert handling is completed(source is %s, reason is %s, GPU UUID is %s, COTS GPU)",
 			da.Status.State, da.Spec.Source, da.Spec.Reason, da.Spec.DeviceInfo.GPUUUID)
 	} else if existsInCdi {
 		// CDI
 		logger.Info("Succeed to handle alert for DeviceAlert of CDI GPU.")
-		r.Recorder.Eventf(da, corev1.EventTypeNormal, eventReasonDAStateHandling,
+		r.Recorder.Eventf(da, nil, corev1.EventTypeNormal, eventReasonDAStateHandling, "Reconciling",
 			"DeviceAlert state changed to %s. Alert handling is completed(source is %s, reason is %s, GPU UUID is %s, CDI GPU)",
 			da.Status.State, da.Spec.Source, da.Spec.Reason, da.Spec.DeviceInfo.GPUUUID)
 	} else {
 		// not found
 		logger.Info("Succeed to handle alert for DeviceAlert of unknown GPU.")
-		r.Recorder.Eventf(da, corev1.EventTypeNormal, eventReasonDAStateHandling,
+		r.Recorder.Eventf(da, nil, corev1.EventTypeNormal, eventReasonDAStateHandling, "Reconciling",
 			"DeviceAlert state changed to %s. Alert handling is completed(source is %s, reason is %s, GPU UUID is %s, unknown GPU)",
 			da.Status.State, da.Spec.Source, da.Spec.Reason, da.Spec.DeviceInfo.GPUUUID)
 	}
@@ -411,7 +397,8 @@ func (r *DeviceAlertReconciler) reconcileCompleted(
 	}
 
 	logger.Info("Expired DeviceAlert is deleted successfully")
-	r.Recorder.Event(da, corev1.EventTypeNormal, eventReasonDAStateCompleted, "DeviceAlert is terminated and deleted after TTL expiration")
+	r.Recorder.Eventf(da, nil, corev1.EventTypeNormal, eventReasonDAStateCompleted, "Reconciling",
+		"DeviceAlert is terminated and deleted after TTL expiration")
 	return ctrl.Result{}, nil
 }
 
@@ -475,7 +462,7 @@ func (r *DeviceAlertReconciler) doFinalize(ctx context.Context, da *rpmv1.Device
 	// any error
 	if err != nil {
 		err = fmt.Errorf("failed to execute Finalizer process for state '%s': %w", lastStatusState, err)
-		r.Recorder.Event(da, corev1.EventTypeWarning, eventReason, err.Error())
+		r.Recorder.Eventf(da, nil, corev1.EventTypeWarning, eventReason, "Reconciling", err.Error())
 	}
 
 	return rslt, err
@@ -510,7 +497,7 @@ func (r *DeviceAlertReconciler) finalizeFinalized(
 
 	logger := logf.FromContext(ctx)
 	logger.Info("DeviceAlert is finalized successfully")
-	r.Recorder.Eventf(da, corev1.EventTypeNormal, eventReasonDAStateFinalized,
+	r.Recorder.Eventf(da, nil, corev1.EventTypeNormal, eventReasonDAStateFinalized, "Reconciling",
 		"Finalized successfully %s/%s", da.Namespace, da.Name)
 	return ctrl.Result{}, nil
 }

@@ -134,6 +134,10 @@ data:
             tolerations:
               - key: node-role.kubernetes.io/control-plane
                 effect: NoSchedule
+            livenessProbe:
+              timeoutSeconds: 10
+            readinessProbe:
+              timeoutSeconds: 10
 
         redis:
           internal:
@@ -152,7 +156,7 @@ data:
         KUBE_VIP_IP_ADDRESS=`kubectl get pods -n kube-system | grep kube-vip | awk '{print $1}' | head -n 1 | xargs -I {} kubectl get pod {} -n kube-system -o jsonpath='{.spec.containers[0].env[?(@.name=="vip_address")].value}'`
         sed -i s/KUBE_VIP_IP_ADDRESS/${KUBE_VIP_IP_ADDRESS}/g /tmp/patch.yaml
         yq -i eval-all '. as $item ireduce ({}; . * $item)' /tmp/harbor/values.yaml /tmp/patch.yaml
-        helm install harbor harbor/harbor \
+        helm upgrade --install harbor harbor/harbor \
             --version 1.18.1 \
             -n harbor \
             -f /tmp/harbor/values.yaml \
@@ -212,7 +216,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: harbor-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/script/install_harbor.sh"]
             volumeMounts:
               - name: script-volume

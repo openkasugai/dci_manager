@@ -9,7 +9,7 @@ spec:
     matchLabels:
       dciSystem: enabled
   resources:
-    - name: accounts-config
-      kind: ConfigMap
     - name: gateway-api-config
+      kind: ConfigMap
+    - name: inject-proxy-settings-config
       kind: ConfigMap

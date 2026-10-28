@@ -922,6 +922,7 @@ spec:
                 - Detached
                 - DRPoweringOff
                 - DRPoweredOff
+                - DRDecided
                 - DRReconfiguring
                 - DRReconfigured
                 - DRPoweringOn

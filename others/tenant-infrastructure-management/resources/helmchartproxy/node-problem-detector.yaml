@@ -10,7 +10,7 @@ spec:
   repoURL: oci://ghcr.io/deliveryhero/helm-charts
   chartName: node-problem-detector
   releaseName: node-problem-detector
-  version: 2.4.0
+  version: 2.4.1
   namespace: npd
   options:
     install:
@@ -18,7 +18,7 @@ spec:
   valuesTemplate: |
     image:
       repository: registry.k8s.io/node-problem-detector/node-problem-detector
-      tag: v1.34.0
+      tag: v1.36.0
     metrics:
       enabled: true
       serviceMonitor:

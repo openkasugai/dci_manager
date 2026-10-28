@@ -1,0 +1,395 @@
+# Cluster
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  labels:
+    dciSystem: enabled
+  name: "${CLUSTER_NAME}"
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+      - ${PODS_CIDR_BLOCK:-192.168.100.0/24}
+    serviceDomain: ${SERVICE_DOMAIN:-cluster.local}
+    services:
+      cidrBlocks:
+      - ${SERVICES_CIDR_BLOCK:-10.96.0.0/12}
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: "${CLUSTER_NAME}-controlplane"
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: DCICluster
+    name: "${CLUSTER_NAME}"
+---
+# DCICluster
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DCICluster
+metadata:
+  name: "${CLUSTER_NAME}"
+spec:
+  controlPlaneEndpoint:
+    host: ${CONTROL_PLANE_ENDPOINT_HOST:-192.168.10.241}
+    port: ${CONTROL_PLANE_ENDPOINT_PORT:-6443}
+  logicalNetwork:
+    appData:
+      cidrBlock: ${APP_DATA_CIDR_BLOCK:-10.20.10.0/24}
+      ipAddressRange:
+        end: ${APP_DATA_IP_ADDRESS_RANGE_END:-10.20.10.80}
+        start: ${APP_DATA_IP_ADDRESS_RANGE_START:-10.20.10.21}
+      vlanID: ${APP_DATA_VLAN_ID:-12}
+    cni:
+      cidrBlock: ${CNI_CIDR_BLOCK:-192.168.10.0/24}
+      ipAddressRange:
+        end: ${CNI_IP_ADDRESS_RANGE_END:-192.168.10.199}
+        start: ${CNI_IP_ADDRESS_RANGE_START:-192.168.10.81}
+      vlanID: ${CNI_VLAN_ID:-10}
+    host:
+      cidrBlock: ${HOST_CIDR_BLOCK:-192.168.10.0/24}
+      ipAddressRange:
+        end: ${HOST_IP_ADDRESS_RANGE_END:-192.168.10.199}
+        start: ${HOST_IP_ADDRESS_RANGE_START:-192.168.10.81}
+      vlanID: ${HOST_VLAN_ID:-10}
+    manager:
+      cidrBlock: ${MANAGER_CIDR_BLOCK:-192.168.10.0/24}
+      ipAddressRange:
+        end: ${MANAGER_IP_ADDRESS_RANGE_END:-192.168.10.199}
+        start: ${MANAGER_IP_ADDRESS_RANGE_START:-192.168.10.81}
+      vlanID: ${MANAGER_VLAN_ID:-10}
+---
+# KubeadmControlPlane
+# postKubeadmCommands and preKubeadmCommands are omitted, but you need to add them
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: "${CLUSTER_NAME}-controlplane"
+spec:
+  kubeadmConfigSpec:
+    clusterConfiguration:
+      apiServer:
+        certSANs:
+        - localhost
+        - 127.0.0.1
+        - 0.0.0.0
+        extraArgs:
+        - name: audit-policy-file
+          value: /etc/kubernetes/audit-policy.yaml
+        - name: audit-log-path
+          value: /var/log/kubernetes/audit/audit.log
+        extraVolumes:
+        - hostPath: /etc/kubernetes/audit-policy.yaml
+          mountPath: /etc/kubernetes/audit-policy.yaml
+          name: audit-policy
+          pathType: File
+          readOnly: true
+        - hostPath: /var/log/kubernetes/audit/
+          mountPath: /var/log/kubernetes/audit/
+          name: audit-log
+          pathType: DirectoryOrCreate
+          readOnly: false
+      controllerManager:
+        extraArgs:
+        - name: enable-hostpath-provisioner
+          value: "true"
+    files:
+    - content: |
+        apiVersion: audit.k8s.io/v1
+        kind: Policy
+        rules:
+          - level: Metadata
+            users:
+              - kubernetes-admin
+          - level: None
+            userGroups:
+              - system:serviceaccounts:kube-system
+          - level: None
+            userGroups:
+              - system:serviceaccounts:harbor
+          - level: None
+            userGroups:
+              - system:serviceaccounts:tigera-operator
+          - level: None
+            userGroups:
+              - system:serviceaccounts:calico-system
+          - level: None
+            userGroups:
+              - system:serviceaccounts:nfs-subdir-external-provisioner
+          - level: None
+            userGroups:
+              - system:serviceaccounts:gateway-api
+          - level: None
+            userGroups:
+              - system:serviceaccounts:nginx-gateway
+          - level: None
+            userGroups:
+              - system:serviceaccounts:cert-manager
+          - level: None
+            userGroups:
+              - system:serviceaccounts:gpu-operator
+          - level: None
+            userGroups:
+              - system:serviceaccounts:dra-driver
+          - level: None
+            userGroups:
+              - system:serviceaccounts:nvidia-dra-driver-gpu
+          - level: None
+            userGroups:
+              - system:serviceaccounts:watch-gpu-status
+          - level: None
+            userGroups:
+              - system:serviceaccounts:nvidia-network-operator
+          - level: None
+            userGroups:
+              - system:serviceaccounts:sriov-device-settings
+          - level: None
+            userGroups:
+              - system:serviceaccounts:prometheus
+          - level: None
+            userGroups:
+              - system:serviceaccounts:loki
+          - level: None
+            userGroups:
+              - system:serviceaccounts:vector
+          - level: None
+            userGroups:
+              - system:serviceaccounts:npd
+          - level: None
+            userGroups:
+              - system:serviceaccounts:kyverno
+          - level: None
+            userGroups:
+              - system:serviceaccounts:policy-reporter
+          - level: None
+            userGroups:
+              - system:serviceaccounts:velero
+          - level: None
+            userGroups:
+              - system:serviceaccounts:scale-controller-system
+          - level: Metadata
+            userGroups:
+              - system:serviceaccounts
+      owner: root:root
+      path: /etc/kubernetes/audit-policy.yaml
+    - content: |
+        -D
+        -b 16384
+        --backlog_wait_time 60000
+        -f 1
+
+        -a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/sshd -F auid>=1000 -F auid!=-1 -k ssh_exec
+        
+        -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/sudo -F euid=0 -k sudo_exec
+        -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/su -F euid=0 -k su_exec
+
+        -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/passwd -k passwd_changes
+        -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/shadow -k shadow_changes
+        -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/group -k group_changes
+
+        -a always,exit -F arch=b64 -S setuid,setgid,setresuid,setresgid,setfsuid,setfsgid -F auid>=1000 -F auid!=-1 -k priv_change
+
+        -a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k root_cmd
+        
+        -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers -k sudo
+        -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers.d -k sudo
+
+        -a always,exit -F arch=b64 -S init_module,delete_module -k kernel_module 
+
+        -a never,exclude -F msgtype=AVC
+        -a never,exclude -F msgtype=USER_AVC
+      owner: root:root
+      path: /etc/audit/rules.d/custom-audit.rules
+    - content: |
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          creationTimestamp: null
+          name: kube-vip
+          namespace: kube-system
+        spec:
+          containers:
+          - args:
+            - manager
+            env:
+            - name: cp_enable
+              value: ${CP_ENABLE:-"true"}
+            - name: svc_enable
+              value: ${SVC_ENABLE:-"true"}
+            - name: vip_arp
+              value: ${VIP_ARP:-"true"}
+            - name: vip_leaderelection
+              value: ${VIP_LEADERELECTION:-"true"}
+            - name: vip_address
+              value: ${VIP_ADDRESS:-192.168.10.241}
+            - name: vip_interface
+              value: ${VIP_INTERFACE:-ens1f0}
+            - name: vip_leaseduration
+              value: ${VIP_LEASEDURATION:-"15"}
+            - name: vip_renewdeadline
+              value: ${VIP_RENEWDEADLINE:-"10"}
+            - name: vip_retryperiod
+              value: ${VIP_RETRYPERIOD:-"2"}
+            image: ${KUBE_VIP_IMAGE:-ghcr.io/kube-vip/kube-vip:v0.8.4}
+            imagePullPolicy: IfNotPresent
+            name: kube-vip
+            resources: {}
+            securityContext:
+              capabilities:
+                add:
+                - NET_ADMIN
+                - NET_RAW
+            volumeMounts:
+            - mountPath: /etc/kubernetes/admin.conf
+              name: kubeconfig
+          hostNetwork: true
+          hostAliases:
+            - hostnames:
+                - kubernetes
+              ip: 127.0.0.1
+          volumes:
+          - hostPath:
+              path: /etc/kubernetes/super-admin.conf
+              type: FileOrCreate
+            name: kubeconfig
+        status: {}
+      owner: root:root
+      path: /etc/kubernetes/manifests/kube-vip.yaml
+    - contentFrom:
+        secret:
+          key: kubeconfig
+          name: management-api-kubeconfig-for-"${CLUSTER_NAME}"
+      owner: root:root
+      path: /var/run/bootstrap/management.kubeconfig
+      permissions: "0600"
+    initConfiguration:
+      nodeRegistration:
+        criSocket: /var/run/crio/crio.sock
+        kubeletExtraArgs:
+        - name: eviction-hard
+          value: nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%
+    joinConfiguration:
+      nodeRegistration:
+        criSocket: /var/run/crio/crio.sock
+        kubeletExtraArgs:
+        - name: eviction-hard
+          value: nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%
+    ntp:
+      enabled: false
+    postKubeadmCommands: {}
+    preKubeadmCommands: {}
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: DCIMachineTemplate
+        name: "${CLUSTER_NAME}-controlplane"
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  rollout:
+    before:
+      certificatesExpiryDays: 21
+  version: "${KUBERNETES_VERSION}"
+---
+# DCIMachineTemplate for KubeadmControlPlane
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DCIMachineTemplate
+metadata:
+  name: "${CLUSTER_NAME}-controlplane"
+spec:
+  template:
+    spec:
+      location: ${CONTROL_PLANE_LOCATION:-dc1}
+      serverSpec:
+        os:
+          distribution: ${CONTROL_PLANE_OS_DISTRIBUTION:-ubuntu}
+          version: ${CONTROL_PLANE_OS_VERSION:-24.04}
+        type: ${CONTROL_PLANE_SERVER_TYPE:-COTSServer}
+---
+# MachineDeployment
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: "${CLUSTER_NAME}-worker-md-1"
+spec:
+  clusterName: "${CLUSTER_NAME}"
+  replicas: ${WORKER_MACHINE_COUNT}
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: "${CLUSTER_NAME}"
+  template:
+    spec:
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: "${CLUSTER_NAME}-worker"
+      clusterName: ${CLUSTER_NAME}
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: DCIMachineTemplate
+        name: "${CLUSTER_NAME}-worker-1"
+      version: ${KUBERNETES_VERSION}
+---
+# DCIMachineTemplate for MachineDeployment
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DCIMachineTemplate
+metadata:
+  name: "${CLUSTER_NAME}-worker-1"
+spec:
+  template:
+    spec:
+      location: ${WORKER_LOCATION:-dc1}
+      serverSpec:
+        os:
+          distribution: ${WORKER_OS_DISTRIBUTION:-ubuntu}
+          version: ${WORKER_OS_VERSION:-24.04}
+        type: ${WORKER_SERVER_TYPE:-COTSServer}
+---
+# KubeadmConfigTemplate
+# postKubeadmCommands and preKubeadmCommands are omitted, but you need to add them
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: "${CLUSTER_NAME}-worker"
+spec:
+  template:
+    spec:
+      files:
+      - content: |
+          -D
+          -b 16384
+          --backlog_wait_time 60000
+          -f 1
+
+          -a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/sshd -F auid>=1000 -F auid!=-1 -k ssh_exec
+
+          -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/sudo -F euid=0 -k sudo_exec
+          -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/su -F euid=0 -k su_exec
+
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/passwd -k passwd_changes
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/shadow -k shadow_changes
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/group -k group_changes
+
+          -a always,exit -F arch=b64 -S setuid,setgid,setresuid,setresgid,setfsuid,setfsgid -F auid>=1000 -F auid!=-1 -k priv_change
+
+          -a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k root_cmd
+
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers -k sudo
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers.d -k sudo
+
+          -a always,exit -F arch=b64 -S init_module,delete_module -k kernel_module 
+
+          -a never,exclude -F msgtype=AVC
+          -a never,exclude -F msgtype=USER_AVC
+        owner: root:root
+        path: /etc/audit/rules.d/custom-audit.rules
+      joinConfiguration:
+        nodeRegistration:
+          criSocket: /var/run/crio/crio.sock
+          kubeletExtraArgs:
+          - name: eviction-hard
+            value: nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%
+      ntp:
+        enabled: false
+      # postKubeadmCommands and preKubeadmCommands are omitted, but you need to add them
+      postKubeadmCommands: {}
+      preKubeadmCommands: {}

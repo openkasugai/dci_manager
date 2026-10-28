@@ -1,0 +1,955 @@
+{{- if .Values.crd.enabled }}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+  annotations:
+    {{- if .Values.crd.keep }}
+    "helm.sh/resource-policy": keep
+    {{- end }}
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: logicalservers.example.com
+spec:
+  group: example.com
+  names:
+    kind: LogicalServer
+    listKind: LogicalServerList
+    plural: logicalservers
+    singular: logicalserver
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.tenantLogicalInfraRef.name
+      name: Cluster
+      type: string
+    - jsonPath: .spec.role
+      name: Role
+      type: string
+    - jsonPath: .status.location
+      name: Location
+      type: string
+    - jsonPath: .status.appliedSpec.type
+      name: Type
+      type: string
+    - jsonPath: .status.serverID
+      name: Server-ID
+      type: string
+    - jsonPath: .status.maasMachineID
+      name: Machine-ID
+      priority: 10
+      type: string
+    - jsonPath: .status.logicalServerID
+      name: LS-ID
+      priority: 10
+      type: string
+    - jsonPath: .status.nwInterfaces[?(@.type=='Manager')].ipAddress
+      name: Manager-IP
+      priority: 10
+      type: string
+    - jsonPath: .status.nwInterfaces[?(@.type=='Host')].ipAddress
+      name: Host-IP
+      priority: 10
+      type: string
+    - jsonPath: .status.nwInterfaces[?(@.type=='CNI')].ipAddress
+      name: CNI-IP
+      priority: 10
+      type: string
+    - jsonPath: .status.nwInterfaces[?(@.type=='AppData')].ipAddress
+      name: AppData-IP
+      priority: 10
+      type: string
+    - jsonPath: .spec.consumerRef.namespace
+      name: Consumer-NS
+      priority: 10
+      type: string
+    - jsonPath: .spec.consumerRef.name
+      name: Consumer-Name
+      priority: 10
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: LogicalServer is the Schema for the logicalservers API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: LogicalServerSpec defines the desired state of LogicalServer.
+            properties:
+              bootstrap:
+                description: Bootstrap is the configuration for bootstrapping the
+                  server.
+                properties:
+                  dataSecretName:
+                    description: Name for Secret containing user data for bootstrapping
+                      the server.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                type: object
+              consumerRef:
+                description: ConsumerRef is a reference to the consumer object that
+                  uses this LogicalServer.
+                properties:
+                  apiVersion:
+                    description: API version of the referent.
+                    type: string
+                  fieldPath:
+                    description: |-
+                      If referring to a piece of an object instead of an entire object, this string
+                      should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                      For example, if the object reference is to a container within a pod, this would take on a value like:
+                      "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                      the event) or if no container name is specified "spec.containers[2]" (container with
+                      index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                      referencing a part of an object.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind of the referent.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                    type: string
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                    type: string
+                  resourceVersion:
+                    description: |-
+                      Specific resourceVersion to which this reference is made, if any.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                    type: string
+                  uid:
+                    description: |-
+                      UID of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              location:
+                description: Location is the location where the server is to be created.
+                maxLength: 32
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: location field is immutable
+                  rule: self == oldSelf
+              role:
+                description: Role is the role of the logical server.
+                enum:
+                - control-plane
+                - worker
+                - host-for-vm-control-plane
+                - host-for-vm-worker
+                - spare
+                type: string
+              serverSpec:
+                description: ServerSpec is the specification of the server to be created.
+                properties:
+                  gpu:
+                    description: Requested GPU information.
+                    properties:
+                      assignments:
+                        description: Assignments is the list of GPU assignments.
+                        items:
+                          properties:
+                            uuid:
+                              description: UUID is the UUID of GPU.
+                              type: string
+                          required:
+                          - uuid
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - uuid
+                        x-kubernetes-list-type: map
+                      model:
+                        description: Model is the model name of GPU.(e.g, A100, H100,...)
+                        type: string
+                      num:
+                        description: Num is the number of GPUs.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    required:
+                    - model
+                    - num
+                    type: object
+                    x-kubernetes-validations:
+                    - message: serverSpec.gpu.model field is immutable
+                      rule: self.model == oldSelf.model
+                  minCPU:
+                    description: Requested minimum CPU core num.
+                    format: int32
+                    maximum: 99999
+                    minimum: 1
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: serverSpec.minCPU field is immutable
+                      rule: self == oldSelf
+                  minMemory:
+                    description: Requested minimum memory size (in MB).
+                    format: int32
+                    maximum: 99999999
+                    minimum: 1
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: serverSpec.minMemory field is immutable
+                      rule: self == oldSelf
+                  minStorage:
+                    description: Requested minimum storage size (in GB).
+                    format: int32
+                    maximum: 960
+                    minimum: 1
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: serverSpec.minStorage field is immutable
+                      rule: self == oldSelf
+                  nic:
+                    description: Requested NIC information.
+                    properties:
+                      model:
+                        description: Model is the model name of NIC.(e.g, MT2892,...)
+                        type: string
+                      num:
+                        description: Num is the number of NICs.
+                        format: int32
+                        maximum: 1
+                        minimum: 1
+                        type: integer
+                    required:
+                    - model
+                    - num
+                    type: object
+                    x-kubernetes-validations:
+                    - message: serverSpec.nic field is immutable
+                      rule: self == oldSelf
+                  os:
+                    description: Requested OS type.
+                    properties:
+                      distribution:
+                        description: Distribution is the name of OS distribution.(e.g,
+                          rhel, ubuntu,...)
+                        type: string
+                      version:
+                        description: Version is the version of OS.(e.g, 9.5, 24.04,...)
+                        type: string
+                    required:
+                    - distribution
+                    - version
+                    type: object
+                    x-kubernetes-validations:
+                    - message: serverSpec.os field is immutable
+                      rule: self == oldSelf
+                  type:
+                    description: Requested server type.
+                    enum:
+                    - ComposedServer
+                    - COTSServer
+                    - VM
+                    - ComposedServerOrCOTSServer
+                    type: string
+                    x-kubernetes-validations:
+                    - message: serverSpec.type field is immutable
+                      rule: self == oldSelf
+                required:
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: minCPU must be specified and greater than 0 when serverSpec.type
+                    is 'VM'
+                  rule: self.type != 'VM' || self.minCPU > 0
+                - message: minMemory must be specified and greater than 0 when serverSpec.type
+                    is 'VM'
+                  rule: self.type != 'VM' || self.minMemory > 0
+                - message: minStorage must be specified and greater than 0 when serverSpec.type
+                    is 'VM'
+                  rule: self.type != 'VM' || self.minStorage > 0
+              tenantLogicalInfraRef:
+                description: TenantLogicalInfraRef is a reference to the DCICluster
+                  that the LogicalServer belongs to.
+                properties:
+                  apiVersion:
+                    description: API version of the referent.
+                    type: string
+                  fieldPath:
+                    description: |-
+                      If referring to a piece of an object instead of an entire object, this string
+                      should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                      For example, if the object reference is to a container within a pod, this would take on a value like:
+                      "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                      the event) or if no container name is specified "spec.containers[2]" (container with
+                      index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                      referencing a part of an object.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind of the referent.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                    type: string
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                    type: string
+                  resourceVersion:
+                    description: |-
+                      Specific resourceVersion to which this reference is made, if any.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                    type: string
+                  uid:
+                    description: |-
+                      UID of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+            required:
+            - role
+            - serverSpec
+            type: object
+            x-kubernetes-validations:
+            - message: role can only be changed from 'spare' to 'worker'
+              rule: self.role == oldSelf.role || (oldSelf.role == 'spare' && self.role
+                == 'worker')
+            - message: serverSpec.type must be 'COTSServer' or 'VM' when role is 'control-plane'
+              rule: self.role != 'control-plane' || self.serverSpec.type == 'COTSServer'
+                || self.serverSpec.type == 'VM'
+            - message: serverSpec.type must be 'ComposedServer', 'COTSServer', 'VM',
+                or 'ComposedServerOrCOTSServer' when role is 'worker'
+              rule: self.role != 'worker' || self.serverSpec.type == 'ComposedServer'
+                || self.serverSpec.type == 'COTSServer' || self.serverSpec.type ==
+                'VM' || self.serverSpec.type == 'ComposedServerOrCOTSServer'
+            - message: serverSpec.type must be 'COTSServer' when role is 'host-for-vm-control-plane'
+              rule: self.role != 'host-for-vm-control-plane' || self.serverSpec.type
+                == 'COTSServer'
+            - message: serverSpec.type must be 'COTSServer' when role is 'host-for-vm-worker'
+              rule: self.role != 'host-for-vm-worker' || self.serverSpec.type == 'COTSServer'
+            - message: serverSpec.type must be 'ComposedServer' or 'COTSServer' when
+                role is 'spare'
+              rule: self.role != 'spare' || self.serverSpec.type == 'ComposedServer'
+                || self.serverSpec.type == 'COTSServer'
+            - message: tenantLogicalInfraRef is required unless role is 'worker'
+              rule: self.role == 'worker' || self.tenantLogicalInfraRef != null
+            - message: tenantLogicalInfraRef is immutable except null<->set for role
+                'worker', or value change when transitioning from 'spare' to 'worker'
+              rule: oldSelf.tenantLogicalInfraRef == self.tenantLogicalInfraRef ||
+                (self.role == 'worker' && (!has(oldSelf.tenantLogicalInfraRef) ||
+                !has(self.tenantLogicalInfraRef))) || (oldSelf.role == 'spare' &&
+                self.role == 'worker' && has(oldSelf.tenantLogicalInfraRef) && has(self.tenantLogicalInfraRef))
+            - message: GPU can only be specified when role is 'worker' or 'spare'
+              rule: '!has(self.serverSpec.gpu) || self.serverSpec.gpu == null || self.role
+                == ''worker'' || self.role == ''spare'''
+            - message: NIC can only be specified when role is 'worker' or 'spare'
+              rule: '!has(self.serverSpec.nic) || self.serverSpec.nic == null || self.role
+                == ''worker'' || self.role == ''spare'''
+          status:
+            description: LogicalServerStatus defines the observed state of LogicalServer.
+            properties:
+              appliedSpec:
+                description: AppliedSpec is the specification that has been applied
+                  to the server.
+                properties:
+                  currentTenantLogicalInfraRef:
+                    description: CurrentTenantLogicalInfraRef is a reference to the
+                      current DCICluster that the LogicalServer belongs to.
+                    properties:
+                      apiVersion:
+                        description: API version of the referent.
+                        type: string
+                      fieldPath:
+                        description: |-
+                          If referring to a piece of an object instead of an entire object, this string
+                          should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                          For example, if the object reference is to a container within a pod, this would take on a value like:
+                          "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                          the event) or if no container name is specified "spec.containers[2]" (container with
+                          index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                          referencing a part of an object.
+                        type: string
+                      kind:
+                        description: |-
+                          Kind of the referent.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                        type: string
+                      name:
+                        description: |-
+                          Name of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      namespace:
+                        description: |-
+                          Namespace of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                        type: string
+                      resourceVersion:
+                        description: |-
+                          Specific resourceVersion to which this reference is made, if any.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                        type: string
+                      uid:
+                        description: |-
+                          UID of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  previousTenantLogicalInfraRef:
+                    description: PreviousTenantLogicalInfraRef is a reference to the
+                      previous DCICluster that the LogicalServer belonged to.
+                    properties:
+                      apiVersion:
+                        description: API version of the referent.
+                        type: string
+                      fieldPath:
+                        description: |-
+                          If referring to a piece of an object instead of an entire object, this string
+                          should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                          For example, if the object reference is to a container within a pod, this would take on a value like:
+                          "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                          the event) or if no container name is specified "spec.containers[2]" (container with
+                          index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                          referencing a part of an object.
+                        type: string
+                      kind:
+                        description: |-
+                          Kind of the referent.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                        type: string
+                      name:
+                        description: |-
+                          Name of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      namespace:
+                        description: |-
+                          Namespace of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                        type: string
+                      resourceVersion:
+                        description: |-
+                          Specific resourceVersion to which this reference is made, if any.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                        type: string
+                      uid:
+                        description: |-
+                          UID of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  role:
+                    description: Role is the role of the logical server.
+                    enum:
+                    - control-plane
+                    - worker
+                    - host-for-vm-control-plane
+                    - host-for-vm-worker
+                    - spare
+                    type: string
+                  selectedCdiResource:
+                    description: |-
+                      SelectedCdiResource is the CDI resource information used by the logical server.
+                      This field is set when the server type is ComposedServer.
+                    properties:
+                      gpus:
+                        items:
+                          properties:
+                            name:
+                              type: string
+                            resUUID:
+                              type: string
+                            uuid:
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                      nics:
+                        items:
+                          properties:
+                            name:
+                              type: string
+                            resUUID:
+                              type: string
+                            uuid:
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                      storages:
+                        items:
+                          properties:
+                            name:
+                              type: string
+                            resUUID:
+                              type: string
+                            uuid:
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        type: array
+                    type: object
+                  serverSpec:
+                    description: ServerSpec is the specification of the server that
+                      has been applied.
+                    properties:
+                      cpu:
+                        format: int32
+                        type: integer
+                      gpus:
+                        items:
+                          description: GPUSpec defines the specification of GPU.
+                          properties:
+                            assignments:
+                              description: Assignments is the list of GPU assignments.
+                              items:
+                                properties:
+                                  uuid:
+                                    description: UUID is the UUID of GPU.
+                                    type: string
+                                required:
+                                - uuid
+                                type: object
+                              type: array
+                              x-kubernetes-list-map-keys:
+                              - uuid
+                              x-kubernetes-list-type: map
+                            model:
+                              description: Model is the model name of GPU.(e.g, A100,
+                                H100,...)
+                              type: string
+                            num:
+                              description: Num is the number of GPUs.
+                              format: int32
+                              minimum: 1
+                              type: integer
+                            required:
+                              description: Required indicates whether the GPU is required
+                                by .spec.serverSpec.gpu.
+                              type: boolean
+                          required:
+                          - model
+                          - num
+                          - required
+                          type: object
+                        type: array
+                      memory:
+                        format: int32
+                        type: integer
+                      nic:
+                        description: NICSpec defines the specification of NIC.
+                        properties:
+                          model:
+                            description: Model is the model name of NIC.(e.g, MT2892,...)
+                            type: string
+                          num:
+                            description: Num is the number of NICs.
+                            format: int32
+                            maximum: 1
+                            minimum: 1
+                            type: integer
+                        required:
+                        - model
+                        - num
+                        type: object
+                      os:
+                        description: OSType defines the specification of OS.
+                        properties:
+                          distribution:
+                            description: Distribution is the name of OS distribution.(e.g,
+                              rhel, ubuntu,...)
+                            type: string
+                          version:
+                            description: Version is the version of OS.(e.g, 9.5, 24.04,...)
+                            type: string
+                        required:
+                        - distribution
+                        - version
+                        type: object
+                      storage:
+                        format: int32
+                        type: integer
+                    required:
+                    - cpu
+                    - memory
+                    - os
+                    - storage
+                    type: object
+                  type:
+                    description: Type is the applied server type.
+                    enum:
+                    - ComposedServer
+                    - COTSServer
+                    - VM
+                    type: string
+                required:
+                - role
+                - serverSpec
+                - type
+                type: object
+              cdiID:
+                description: |-
+                  CdiID is the CDI ID for managing the server.
+                  This field is set when the server type is ComposedServer.
+                type: string
+              hostName:
+                description: HostName is the name of the host or Node.
+                type: string
+              hostRef:
+                description: |-
+                  HostRef is a reference to the LogicalServer that hosts this VM.
+                  This field is set when the server type is VM.
+                properties:
+                  apiVersion:
+                    description: API version of the referent.
+                    type: string
+                  fieldPath:
+                    description: |-
+                      If referring to a piece of an object instead of an entire object, this string
+                      should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                      For example, if the object reference is to a container within a pod, this would take on a value like:
+                      "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                      the event) or if no container name is specified "spec.containers[2]" (container with
+                      index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                      referencing a part of an object.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind of the referent.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                    type: string
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                    type: string
+                  resourceVersion:
+                    description: |-
+                      Specific resourceVersion to which this reference is made, if any.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                    type: string
+                  uid:
+                    description: |-
+                      UID of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              location:
+                description: Location is the location where the server is created.
+                type: string
+              logicalServerID:
+                description: LogicalServerID is the ID of the logical server.
+                format: int32
+                type: integer
+              maasMachineID:
+                description: MaasMachineID is the MAAS machine ID of the server.
+                type: string
+              nwInterfaces:
+                description: NWInterfaces is the list of network interfaces names
+                  and their details.
+                items:
+                  description: NWInterface defines the network interface details.
+                  properties:
+                    ipAddress:
+                      description: IPAddress is the IP address assigned to the network
+                        interface.
+                      type: string
+                    macAddress:
+                      description: MACAddress is the MAC address assigned to the network
+                        interface.
+                      type: string
+                    name:
+                      description: Name is the name of the network interface.
+                      type: string
+                    nwSwitchPortID:
+                      description: NWSwitchPortID is the ID to specify the network
+                        switch port and the switch.
+                      format: int32
+                      type: integer
+                    type:
+                      description: Type is the type of the network interface.
+                      enum:
+                      - Host
+                      - CNI
+                      - Manager
+                      - AppData
+                      type: string
+                  required:
+                  - macAddress
+                  - nwSwitchPortID
+                  - type
+                  type: object
+                type: array
+              requestedSpec:
+                description: RequestedSpec is the specification that was requested
+                  for the server.
+                properties:
+                  role:
+                    description: Role is the role of the logical server.
+                    enum:
+                    - control-plane
+                    - worker
+                    - host-for-vm-control-plane
+                    - host-for-vm-worker
+                    - spare
+                    type: string
+                  serverSpec:
+                    description: ServerSpec is the specification of the server to
+                      be created.
+                    properties:
+                      gpu:
+                        description: Requested GPU information.
+                        properties:
+                          assignments:
+                            description: Assignments is the list of GPU assignments.
+                            items:
+                              properties:
+                                uuid:
+                                  description: UUID is the UUID of GPU.
+                                  type: string
+                              required:
+                              - uuid
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - uuid
+                            x-kubernetes-list-type: map
+                          model:
+                            description: Model is the model name of GPU.(e.g, A100,
+                              H100,...)
+                            type: string
+                          num:
+                            description: Num is the number of GPUs.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                        required:
+                        - model
+                        - num
+                        type: object
+                        x-kubernetes-validations:
+                        - message: serverSpec.gpu.model field is immutable
+                          rule: self.model == oldSelf.model
+                      minCPU:
+                        description: Requested minimum CPU core num.
+                        format: int32
+                        maximum: 99999
+                        minimum: 1
+                        type: integer
+                        x-kubernetes-validations:
+                        - message: serverSpec.minCPU field is immutable
+                          rule: self == oldSelf
+                      minMemory:
+                        description: Requested minimum memory size (in MB).
+                        format: int32
+                        maximum: 99999999
+                        minimum: 1
+                        type: integer
+                        x-kubernetes-validations:
+                        - message: serverSpec.minMemory field is immutable
+                          rule: self == oldSelf
+                      minStorage:
+                        description: Requested minimum storage size (in GB).
+                        format: int32
+                        maximum: 960
+                        minimum: 1
+                        type: integer
+                        x-kubernetes-validations:
+                        - message: serverSpec.minStorage field is immutable
+                          rule: self == oldSelf
+                      nic:
+                        description: Requested NIC information.
+                        properties:
+                          model:
+                            description: Model is the model name of NIC.(e.g, MT2892,...)
+                            type: string
+                          num:
+                            description: Num is the number of NICs.
+                            format: int32
+                            maximum: 1
+                            minimum: 1
+                            type: integer
+                        required:
+                        - model
+                        - num
+                        type: object
+                        x-kubernetes-validations:
+                        - message: serverSpec.nic field is immutable
+                          rule: self == oldSelf
+                      os:
+                        description: Requested OS type.
+                        properties:
+                          distribution:
+                            description: Distribution is the name of OS distribution.(e.g,
+                              rhel, ubuntu,...)
+                            type: string
+                          version:
+                            description: Version is the version of OS.(e.g, 9.5, 24.04,...)
+                            type: string
+                        required:
+                        - distribution
+                        - version
+                        type: object
+                        x-kubernetes-validations:
+                        - message: serverSpec.os field is immutable
+                          rule: self == oldSelf
+                      type:
+                        description: Requested server type.
+                        enum:
+                        - ComposedServer
+                        - COTSServer
+                        - VM
+                        - ComposedServerOrCOTSServer
+                        type: string
+                        x-kubernetes-validations:
+                        - message: serverSpec.type field is immutable
+                          rule: self == oldSelf
+                    required:
+                    - type
+                    type: object
+                    x-kubernetes-validations:
+                    - message: minCPU must be specified and greater than 0 when serverSpec.type
+                        is 'VM'
+                      rule: self.type != 'VM' || self.minCPU > 0
+                    - message: minMemory must be specified and greater than 0 when
+                        serverSpec.type is 'VM'
+                      rule: self.type != 'VM' || self.minMemory > 0
+                    - message: minStorage must be specified and greater than 0 when
+                        serverSpec.type is 'VM'
+                      rule: self.type != 'VM' || self.minStorage > 0
+                  tenantLogicalInfraRef:
+                    description: TenantLogicalInfraRef is a reference to the DCICluster
+                      that the LogicalServer belongs to.
+                    properties:
+                      apiVersion:
+                        description: API version of the referent.
+                        type: string
+                      fieldPath:
+                        description: |-
+                          If referring to a piece of an object instead of an entire object, this string
+                          should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                          For example, if the object reference is to a container within a pod, this would take on a value like:
+                          "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                          the event) or if no container name is specified "spec.containers[2]" (container with
+                          index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                          referencing a part of an object.
+                        type: string
+                      kind:
+                        description: |-
+                          Kind of the referent.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                        type: string
+                      name:
+                        description: |-
+                          Name of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                      namespace:
+                        description: |-
+                          Namespace of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                        type: string
+                      resourceVersion:
+                        description: |-
+                          Specific resourceVersion to which this reference is made, if any.
+                          More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                        type: string
+                      uid:
+                        description: |-
+                          UID of the referent.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                required:
+                - role
+                - serverSpec
+                type: object
+              serverID:
+                description: ServerID is the ID of the server for the server pool.
+                type: string
+              state:
+                default: ""
+                description: State is the state of LogicalServer.
+                enum:
+                - ""
+                - Decided
+                - Registering
+                - Registered
+                - Deploying
+                - Deployed
+                - CreatingComposedServer
+                - CreatedComposedServer
+                - Provisioned
+                - PoweringOff
+                - Standby
+                - Detached
+                - DRPoweringOff
+                - DRPoweredOff
+                - DRDecided
+                - DRReconfiguring
+                - DRReconfigured
+                - DRPoweringOn
+                - DRPoweredOn
+                - DRJoining
+                - SJJoining
+                - PoweringOffToDelete
+                - PoweringOnToDelete
+                - Releasing
+                - Released
+                - Deleting
+                - Deleted
+                - DeletingComposedServer
+                - DeletedComposedServer
+                - DeleteFinished
+                type: string
+            required:
+            - state
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+{{- end }}

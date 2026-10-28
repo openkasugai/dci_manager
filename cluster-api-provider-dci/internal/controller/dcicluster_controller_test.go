@@ -1,23 +1,10 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,7 +16,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	events "k8s.io/client-go/tools/events"
 
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -45,6 +32,9 @@ import (
 )
 
 var _ = Describe("DCICluster Controller SetupWithManager", Label("cluster", "setup"), func() {
+	const (
+		testRequeueIntervalSec = 123
+	)
 	Context("When setting up with a manager", func() {
 		It("should succeed in normal case", func() {
 			mgr, err := getMgr(nil)
@@ -54,6 +44,7 @@ var _ = Describe("DCICluster Controller SetupWithManager", Label("cluster", "set
 				Scheme:                      mgr.GetScheme(),
 				Log:                         ctrl.Log.WithName("envtest").WithName("DCICluster").WithName("SetupWithManager"),
 				TenantLogicalInfraNamespace: rpmNamespace,
+				RequeueInterval:             testRequeueIntervalSec * time.Second,
 			}
 			Expect(reconciler.SetupWithManager(mgr)).To(Succeed())
 		})
@@ -245,9 +236,10 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 	ctx := context.Background()
 
 	const (
-		testNamespace = "default"
-		clusterName   = "my-cluster"
-		machineName   = "my-machine" // machineName is a sample infrastructure reference name used in test Clusters.
+		testNamespace          = "default"
+		clusterName            = "my-cluster"
+		machineName            = "my-machine" // machineName is a sample infrastructure reference name used in test Clusters.
+		testRequeueIntervalSec = 123
 	)
 
 	Context("When reconciling a resource in normal case", Ordered, func() {
@@ -260,8 +252,9 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 				Client:                      k8sClient,
 				Scheme:                      testScheme,
 				Log:                         ctrl.Log.WithName("envtest").WithName("DCICluster").WithName("Reconcile"),
-				Recorder:                    record.NewFakeRecorder(1024),
+				Recorder:                    events.NewFakeRecorder(1024),
 				TenantLogicalInfraNamespace: rpmNamespace,
+				RequeueInterval:             testRequeueIntervalSec * time.Second,
 			}
 		})
 
@@ -291,7 +284,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(k8sClient.DeleteAllOf(ctx, &rpmv1.TenantLogicalInfra{}, client.InNamespace(rpmNamespace))).To(Succeed())
 
 			// clear recorded events
-			fakeRecorder := reconciler.Recorder.(*record.FakeRecorder)
+			fakeRecorder := reconciler.Recorder.(*events.FakeRecorder)
 			for len(fakeRecorder.Events) > 0 {
 				<-fakeRecorder.Events
 			}
@@ -322,7 +315,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 
 			// assert events
 			By("asserting Event resource")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
@@ -372,7 +365,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource for provisioned state")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
@@ -383,8 +376,16 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(dciCluster.Status.State).To(Equal(capdv1.DCIClusterStatusStateProvisioned))
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			// add finalizer to TenantLogicalInfra for test
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			tliSaved = tli.DeepCopy()
+			dummyTliFinalizerName := "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.AddFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
 
 			By("deleting DCICluster resource")
 			dciCluster = &capdv1.DCICluster{}
@@ -396,10 +397,45 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(err).To(Succeed()) // delete related TenantLogicalInfra in reconciler
 
 			By("asserting Event resource for deletion")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			// normally deletion by garbage collection of owner reference in real cluster
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting tenantLogicalInfra deleted.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			// delete finalizer to TenantLogicalInfra for test
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			tliSaved = tli.DeepCopy()
+			dummyTliFinalizerName = "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.RemoveFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
+			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(HaveOccurred()) // already deleted
+
 			By("deleting TenantLogicalInfra resource manually in envtest")
 			tli = &rpmv1.TenantLogicalInfra{}
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(HaveOccurred()) // already deleted
@@ -430,7 +466,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 
 			// assert events
 			By("asserting Event resource")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
@@ -480,7 +516,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource for provisioned state")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
@@ -491,10 +527,9 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(dciCluster.Status.State).To(Equal(capdv1.DCIClusterStatusStateProvisioned))
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting TenantLogicalInfra resource manually in envtest")
 			tli = &rpmv1.TenantLogicalInfra{}
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
@@ -505,7 +540,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(err).To(Succeed()) // delete related TenantLogicalInfra in reconciler
 
 			By("asserting Event resource for deletion")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("deleting DCICluster resource")
@@ -518,8 +553,15 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(err).To(Succeed()) // delete related TenantLogicalInfra in reconciler
 
 			By("asserting Event resource for deletion")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
+			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
+
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(HaveOccurred()) // already deleted
 
 			By("deleting TenantLogicalInfra resource manually in envtest")
 			tli = &rpmv1.TenantLogicalInfra{}
@@ -609,11 +651,48 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, dciCluster)).To(Succeed())
 
-			// normally deletion by garbage collection of owner reference in real cluster
-			By("deleting TenantLogicalInfra resource manually in envtest")
+			// add finalizer to TenantLogicalInfra for test
 			tli = &rpmv1.TenantLogicalInfra{}
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, tli)).To(Succeed())
+			tliSaved = tli.DeepCopy()
+			dummyTliFinalizerName := "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.AddFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
+
+			By("executing Reconcile. executing finalizer logic")
+			_, err := reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed()) // delete related TenantLogicalInfra in reconciler
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting tenantLogicalInfra deleted.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			// delete finalizer to TenantLogicalInfra for test
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			tliSaved = tli.DeepCopy()
+			dummyTliFinalizerName = "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.RemoveFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(HaveOccurred()) // already deleted
+
+			By("deleting TenantLogicalInfra resource manually in envtest")
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(HaveOccurred()) // already deleted
 		})
 
 		It("should return early when DCICluster has no OwnerReferences(DCICluster not have owner cluster)", Label("cluster", "semi-normal", "reconciler"), func() {
@@ -652,7 +731,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 
 			By("asserting Event resource for provisioned state")
 			// this case is no event
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("getting Cluster resource to set OwnerReference")
@@ -675,7 +754,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(dciCluster.Status.State).To(Equal(capdv1.DCIClusterStatusStateCreating))
 
 			By("asserting Event resource for provisioned state")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
@@ -719,7 +798,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(dciCluster.Status.State).To(Equal(capdv1.DCIClusterStatusStateProvisioned))
 
 			By("asserting Event resource for provisioned state")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
@@ -728,11 +807,60 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, dciCluster)).To(Succeed())
 
-			// normally deletion by garbage collection of owner reference in real cluster
+			tli := &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			tliSaved = tli.DeepCopy()
+			dummyTliFinalizerName := "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.AddFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
+
+			By("executing Reconcile. executing finalizer logic")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed()) // delete related TenantLogicalInfra in reconciler
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting tenantLogicalInfra deleted.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			// delete finalizer to TenantLogicalInfra for test
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			tliSaved = tli.DeepCopy()
+			dummyTliFinalizerName = "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.RemoveFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
+			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(HaveOccurred()) // already deleted
+
 			By("deleting TenantLogicalInfra resource manually in envtest")
-			createdTli = &rpmv1.TenantLogicalInfra{}
-			Expect(k8sClient.Get(ctx, tliNamespacedName, createdTli)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, createdTli)).To(Succeed())
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(HaveOccurred()) // already deleted
 		})
 		It("should return error when TenantLogicalInfra exists but is owned by another DCICluster", Label("cluster", "error", "reconciler"), func() {
 			const dciClusterName = "dci-cluster-ownership-conflict"
@@ -835,8 +963,9 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 				Client:                      k8sClient,
 				Scheme:                      testScheme,
 				Log:                         ctrl.Log.WithName("envtest").WithName("DCICluster").WithName("Reconcile"),
-				Recorder:                    record.NewFakeRecorder(1024),
+				Recorder:                    events.NewFakeRecorder(1024),
 				TenantLogicalInfraNamespace: rpmNamespace,
+				RequeueInterval:             testRequeueIntervalSec * time.Second,
 			}
 		})
 
@@ -864,7 +993,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			}
 			Expect(k8sClient.DeleteAllOf(ctx, &rpmv1.TenantLogicalInfra{}, client.InNamespace(rpmNamespace))).To(Succeed())
 			// clear recorded events
-			fakeRecorder := reconciler.Recorder.(*record.FakeRecorder)
+			fakeRecorder := reconciler.Recorder.(*events.FakeRecorder)
 			for len(fakeRecorder.Events) > 0 {
 				<-fakeRecorder.Events
 			}
@@ -910,7 +1039,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 
 			// assert events
 			By("asserting Event resource")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
@@ -975,12 +1104,12 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			}
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("patching dciCluster.Status.TenantLogicalInfraRef remove")
@@ -1002,12 +1131,12 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			}
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("asserting DCICluster resource")
@@ -1043,7 +1172,7 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 
 			// assert events
 			By("asserting Event resource")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
@@ -1129,12 +1258,12 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			}
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("patching dciCluster.Status.TenantLogicalInfraRef remove")
@@ -1156,12 +1285,12 @@ var _ = Describe("DCICluster Controller Reconciler", Label("cluster", "reconcile
 			}
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("asserting DCICluster resource")
@@ -1179,9 +1308,10 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 	ctx := context.Background()
 	Context("When reconciling a resource in error case", Ordered, func() {
 		const (
-			testNamespace = "default"
-			clusterName   = "my-cluster"
-			machineName   = "my-machine" // machineName is a sample infrastructure reference name used in test Clusters.
+			testNamespace          = "default"
+			clusterName            = "my-cluster"
+			machineName            = "my-machine" // machineName is a sample infrastructure reference name used in test Clusters.
+			testRequeueIntervalSec = 123
 		)
 		var (
 			// reconciler is the DCIClusterReconciler that will be tested using a mock client.
@@ -1200,8 +1330,9 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			reconciler = &DCIClusterReconciler{
 				Scheme:                      testScheme,
 				Log:                         ctrl.Log.WithName("envtest").WithName("DCICluster").WithName("Reconcile"),
-				Recorder:                    record.NewFakeRecorder(1024),
+				Recorder:                    events.NewFakeRecorder(1024),
 				TenantLogicalInfraNamespace: rpmNamespace,
+				RequeueInterval:             testRequeueIntervalSec * time.Second,
 			}
 		})
 
@@ -1229,11 +1360,88 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			}
 			Expect(k8sClient.DeleteAllOf(ctx, &rpmv1.TenantLogicalInfra{}, client.InNamespace(rpmNamespace))).To(Succeed())
 			// clear recorded events
-			fakeRecorder := reconciler.Recorder.(*record.FakeRecorder)
+			fakeRecorder := reconciler.Recorder.(*events.FakeRecorder)
 			for len(fakeRecorder.Events) > 0 {
 				<-fakeRecorder.Events
 			}
 		})
+
+		executeNormalFinalize := func(dciCluster *capdv1.DCICluster) {
+			// create DCICluster resource name
+			req := newCtrlRequestEnvtest(dciCluster.Name, dciCluster.Namespace)
+			var tli *rpmv1.TenantLogicalInfra
+
+			Expect(dciCluster.Status.TenantLogicalInfraRef).NotTo(BeNil())
+
+			tli = &rpmv1.TenantLogicalInfra{}
+			// tliName := dciCluster.Namespace + "-" + dciCluster.Name
+			tliName := dciCluster.Status.TenantLogicalInfraRef.Name
+			tliNamespacedName := types.NamespacedName{
+				Name:      tliName,
+				Namespace: rpmNamespace,
+			}
+
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			tliSaved := tli.DeepCopy()
+			dummyTliFinalizerName := "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.AddFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
+
+			By("deleting DCICluster resource")
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, dciCluster)).To(Succeed())
+
+			By("executing Reconcile. executing finalizer logic")
+			result, err := reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: testRequeueIntervalSec * time.Second}))
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting tenantLogicalInfra deleted.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: testRequeueIntervalSec * time.Second}))
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)).To(BeTrue())
+
+			// delete finalizer to TenantLogicalInfra for test
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			tliSaved = tli.DeepCopy()
+			dummyTliFinalizerName = "infrastructure.cluster.x-k8s.io/dummyTenantLogicalInfra"
+			controllerutil.RemoveFinalizer(tli, dummyTliFinalizerName)
+			Expect(k8sClient.Patch(ctx, tli, client.MergeFrom(tliSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{}))
+
+			By("asserting Event resource for deletion")
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
+			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
+
+			By("check deleted resources")
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(HaveOccurred()) // already deleted
+			tli = &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(HaveOccurred()) // already deleted
+		}
 
 		executeCreating := func(dciCluster *capdv1.DCICluster) *capdv1.DCICluster {
 			// create DCICluster resource name
@@ -1277,12 +1485,12 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			Expect(err).NotTo(HaveOccurred())
 
 			By("asserting Event resource for provisioned state")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("asserting DCICluster resource")
@@ -1292,19 +1500,16 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			Expect(dciCluster.Status.State).To(Equal(capdv1.DCIClusterStatusStateProvisioned))
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			By("deleting DCICluster resource")
+			By("asserting DCICluster resource")
 			dciCluster = &capdv1.DCICluster{}
 			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, dciCluster)).To(Succeed())
 
-			// normally deletion by garbage collection of owner reference in real cluster
-			By("deleting TenantLogicalInfra resource manually in envtest")
+			By("asserting TenantLogicalInfra resource")
 			tli = &rpmv1.TenantLogicalInfra{}
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, tli)).To(Succeed())
 
 			return dciCluster
 		}
@@ -1323,12 +1528,12 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			Expect(err).To(Succeed())
 
 			By("asserting Event resource")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			By("asserting DCICluster resource")
@@ -1376,17 +1581,18 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			_, err := reconciler.Reconcile(ctx, req)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("dummy error"))
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
 		It("should return errors for failing Get() of Cluster and then proceed to normal flow", func() {
 			// setup mock client
@@ -1425,73 +1631,20 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("dummy error"))
 			Expect(err.Error()).To(ContainSubstring("failed to get owner cluster"))
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
 
-		It("should return errors for failing creation of scope instance and then proceed to normal flow", func() {
-			// setup mock client
-			cntScheme := 0
-			cntSchemeError := []int{1}
-			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
-			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
-				func() *runtime.Scheme {
-					cntScheme++
-					if slices.Contains(cntSchemeError, cntScheme) {
-						return runtime.NewScheme() // empty scheme to force error in patch helper
-					}
-					return k8sClient.Scheme()
-				},
-			)
-			// set default behaviors after custom expectation
-			setMockClientDefaultBehavior(mockClient, k8sClient)
-			reconciler.Client = mockClient
-
-			const dciClusterName = "dci-cluster-with-mock-reconcile"
-			req := newCtrlRequestEnvtest(dciClusterName, testNamespace)
-			cluster := &capiv1.Cluster{}
-
-			// get real Cluster object for owner reference
-			Expect(k8sClient.Get(ctx, newNamespacedNameEnvtest(clusterName, testNamespace), cluster)).To(Succeed())
-
-			// create a real DCICluster (with owner reference where needed)
-			logicalNetworkSpec := newLogicalNetworkSpecEnvtest()
-			controlPlaneEndpoint := newAPIEndpointEnvtest("192.168.1.10", 6443)
-			dciCluster := newDCIClusterEnvtest(dciClusterName, testNamespace, *logicalNetworkSpec, *controlPlaneEndpoint)
-			Expect(ctrl.SetControllerReference(cluster, dciCluster, testScheme)).To(Succeed())
-			Expect(k8sClient.Create(ctx, dciCluster)).To(Succeed())
-
-			// fail creating resource
-			errMsgs := []string{
-				"failed to create scope instance",
-				"fail to init patch helper",
-			}
-			_, err := reconciler.Reconcile(ctx, req)
-			Expect(err).To(HaveOccurred())
-			for _, errMsg := range errMsgs {
-				Expect(err.Error()).To(ContainSubstring(errMsg))
-			}
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
-			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
-			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
-
-			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
-			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
-
-			// After simulated failures, reconciler should proceed to normal flow
-			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
-		})
 		It("should return errors for failing Patch() of DCICluster.Status and then proceed to normal flow", func() {
 			// setup mock client
 			mockSubResourceWriter := mock.NewMockSubResourceWriter(gomock.NewController(GinkgoT()))
@@ -1537,33 +1690,34 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 				Expect(err.Error()).To(ContainSubstring(errMsg))
 			}
 			// event 2 times:
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 			// check 1 : normal create
 			Expect(assertEventLog).To(ContainSubstring("Normal Creating "))
 
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 			// check 2 : patch error
 			Expect(assertEventLog).To(ContainSubstring("Warning ReconcileFailed"))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// Create() event will be popped at executeFromDefault()
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
 		It("should return errors for failing GVKForObject() of generateObjectReference for DCICluster", func() {
 			// setup mock client
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			cntScheme := 0
-			cntSchemeError := []int{2} // used in Patch for DCICluster.Status
+			cntSchemeError := []int{1} // used in Patch for DCICluster.Status
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -1601,25 +1755,26 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			for _, errMsg := range errMsgs {
 				Expect(err.Error()).To(ContainSubstring(errMsg))
 			}
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// Create() event will be popped at executeFromDefault()
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
 		It("should return errors for failing GVKForObject() of generateObjectReference for TenantLogicalInfra", func() {
 			// setup mock client
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			cntScheme := 0
-			cntSchemeError := []int{3} // used in Patch for DCICluster.Status
+			cntSchemeError := []int{2} // used in Patch for DCICluster.Status
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -1657,25 +1812,27 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			for _, errMsg := range errMsgs {
 				Expect(err.Error()).To(ContainSubstring(errMsg))
 			}
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// Create() event will be popped at executeFromDefault()
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
+
 		It("should return errors for failing GVKForObject() of generateObjectReference, and Patch() of DCICluster.Status and then proceed to normal flow", func() {
 			// setup mock client
 			mockClient := mock.NewMockClient(gomock.NewController(GinkgoT()))
 			cntScheme := 0
-			cntSchemeError := []int{2, 3} // used in Patch for DCICluster.Status
+			cntSchemeError := []int{1} // used in Patch for DCICluster.Status
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -1706,26 +1863,26 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			// fail creating resource
 			errMsgs := []string{
 				"failed to generate ObjectReference using DCICluster:",
-				"failed to patch DCICluster: ",
 			}
 			_, err := reconciler.Reconcile(ctx, req)
 			Expect(err).To(HaveOccurred())
 			for _, errMsg := range errMsgs {
 				Expect(err.Error()).To(ContainSubstring(errMsg))
 			}
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// Create() event will be popped at executeFromDefault()
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
 		It("should return errors for failing Get() of TenantLogicalInfra in reconcileCheckTenantLogicalInfraReady() and then proceed to normal flow", func() {
 			// setup mock client
@@ -1771,16 +1928,17 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			for _, errMsg := range errMsgs {
 				Expect(err.Error()).To(ContainSubstring(errMsg))
 			}
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// After simulated failures, reconciler should proceed to normal flow
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
 		It("should return errors for failing Patch() of DCICluster for setupfinalizer and then proceed to normal flow", func() {
 			// setup mock client
@@ -1824,20 +1982,21 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			for _, errMsg := range errMsgs {
 				Expect(err.Error()).To(ContainSubstring(errMsg))
 			}
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 			Expect(assertEventLog).To(ContainSubstring("Warning FinalizingFailed"))
 
 			// assert Empty events
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
 			// Create() event will be popped at executeFromDefault()
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			dciCluster = executeCreating(dciCluster)
+			executeNormalFinalize(dciCluster)
 		})
 
 		It("should return errors for failing Patch() of DCICluster for doFinalize and then proceed to normal flow", func() {
@@ -1876,7 +2035,17 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
-			executeCreating(dciCluster)
+			_ = executeCreating(dciCluster)
+
+			By("deleting TenantLogicalInfra resource for this test case.")
+			tliName := testNamespace + "-" + dciClusterName
+			tliNamespacedName := types.NamespacedName{
+				Name:      tliName,
+				Namespace: rpmNamespace,
+			}
+			tli := &rpmv1.TenantLogicalInfra{}
+			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, tli)).To(Succeed())
 
 			By("deleting DCICluster resource")
 			dciCluster = &capdv1.DCICluster{}
@@ -1897,22 +2066,16 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 
 			// assert Empty events
 			By("asserting Event resource for deletion")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 			Expect(assertEventLog).To(ContainSubstring("Warning FinalizingFailed"))
 
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting TenantLogicalInfra resource manually in envtest")
-			tliName := testNamespace + "-" + dciClusterName
-			tliNamespacedName := types.NamespacedName{
-				Name:      tliName,
-				Namespace: rpmNamespace,
-			}
-			tli := &rpmv1.TenantLogicalInfra{}
+			tli = &rpmv1.TenantLogicalInfra{}
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).To(HaveOccurred()) // already deleted
 		})
 
@@ -1975,7 +2138,6 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 			// After simulated failures, reconciler should proceed to normal flow
 			dciCluster = executeDefault(dciCluster)
 
-			// normally deletion by garbage collection of owner reference in real cluster
 			By("check existing TenantLogicalInfra resource")
 			tliName := testNamespace + "-" + dciClusterName
 			tliNamespacedName := types.NamespacedName{
@@ -2007,15 +2169,14 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 
 			// assert Empty events
 			By("asserting Event resource for deletion")
-			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog := popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 			Expect(assertEventLog).To(ContainSubstring("Warning FinalizingFailed"))
 
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting TenantLogicalInfra resource manually in envtest")
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).NotTo(HaveOccurred()) // not deleted by mock function
 
@@ -2035,28 +2196,34 @@ var _ = Describe("DCICluster Controller Reconciler mock", Label("cluster", "reco
 
 			// assert Empty events
 			By("asserting Event resource for deletion")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
 			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog))
 			Expect(assertEventLog).To(ContainSubstring("Warning FinalizingFailed"))
 
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			// normally deletion by garbage collection of owner reference in real cluster
 			By("deleting TenantLogicalInfra resource manually in envtest")
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).NotTo(HaveOccurred()) // not deleted by mock function
 
 			By("executing Reconcile. executing finalizer logic. 3rd times fails with not found on Delete, no error")
+			// failsafe: expired TenantLogicalInfra is already deleted
 			_, err = reconciler.Reconcile(ctx, req)
 			Expect(err).To(Succeed())
 
 			// assert Empty events
 			By("asserting Event resource for deletion")
-			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*record.FakeRecorder).Events)
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
+			Expect(assertEventLen).NotTo(Equal(0), "stored len(0), expected events not found.")
+			By(fmt.Sprintf("stored len(%d), event log: [%s]", assertEventLen, assertEventLog)) // dump event log
+
+			assertEventLen, assertEventLog = popRecorderEvents(reconciler.Recorder.(*events.FakeRecorder).Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
 
-			// normally deletion by garbage collection of owner reference in real cluster
+			dciCluster = &capdv1.DCICluster{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciCluster)).To(HaveOccurred())
+
 			By("deleting TenantLogicalInfra resource manually in envtest")
 			Expect(k8sClient.Get(ctx, tliNamespacedName, tli)).NotTo(HaveOccurred()) // not deleted by mock function
 		})

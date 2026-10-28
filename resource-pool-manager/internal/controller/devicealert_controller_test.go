@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -31,7 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -50,7 +36,7 @@ import (
 
 var _ = Describe("DeviceAlert Controller SetupWithManager", Label("da", "setup"), func() {
 	Context("When setting up with a manager with setting up database", func() {
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeEach(func() {
 			Expect(testDB.SetupDB(testdb.TestDBTypeDefault)).To(Succeed())
@@ -128,11 +114,11 @@ var _ = Describe("DeviceAlert Controller SetupWithManager", Label("da", "setup")
 var _ = Describe("DeviceAlert Controller Methods directly calling", Label("da", "directly", "methods"), Ordered, func() {
 	Context("When calling methods directly", func() {
 		const testNamespace = "default"
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 		BeforeEach(func() {
@@ -498,11 +484,11 @@ var _ = Describe("DeviceAlert Controller", Label("da", "controller"), func() {
 	Context("When reconciling a resource for Cdi GPU", Label("Cdi"), Ordered, func() {
 		const testNamespace = "default"
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -1288,11 +1274,11 @@ var _ = Describe("DeviceAlert Controller", Label("da", "controller"), func() {
 	Context("When reconciling a resource for Cdi COTS", Label("Cots"), Ordered, func() {
 		const testNamespace = "default"
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -1520,11 +1506,11 @@ var _ = Describe("DeviceAlert Controller with error", Label("da", "controller", 
 	Context("When reconciling a resource for Cdi GPU", Label("Cdi"), Ordered, func() {
 		const testNamespace = "default"
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -2337,7 +2323,7 @@ var _ = Describe("DeviceAlert Controller with error", Label("da", "controller", 
 
 var _ = Describe("DeviceAlert Controller with mock error", Label("da", "controller", "mock", "error"), func() {
 
-	fakeRecorder := (*record.FakeRecorder)(nil)
+	fakeRecorder := (*events.FakeRecorder)(nil)
 
 	// reconcile func for succeed Initial state
 	executeReconcileNormalInitial := func(
@@ -2617,7 +2603,7 @@ var _ = Describe("DeviceAlert Controller with mock error", Label("da", "controll
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -4022,7 +4008,7 @@ var _ = Describe("DeviceAlert Controller with mock error", Label("da", "controll
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -5427,11 +5413,11 @@ var _ = Describe("DeviceAlert Controller for Integration Tests", Label("da", "co
 	Context("When reconciling a resource for Cdi GPU", Label("Cdi"), Ordered, func() {
 		const testNamespace = "default"
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -5773,11 +5759,11 @@ var _ = Describe("DeviceAlert Controller for Integration Tests", Label("da", "co
 	Context("When reconciling a resource for Cdi COTS", Label("Cots"), Ordered, func() {
 		const testNamespace = "default"
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -6117,7 +6103,7 @@ var _ = Describe("DeviceAlert Controller for Integration Tests", Label("da", "co
 })
 
 func newDeviceAlertReconcilerEnvtest(c client.Client, s *runtime.Scheme, q *query.Query,
-	eventRecorder record.EventRecorder,
+	eventRecorder events.EventRecorder,
 	resourcePoolNamespace string, ttlSeconds int) *DeviceAlertReconciler {
 	return &DeviceAlertReconciler{
 		Client:                   c,

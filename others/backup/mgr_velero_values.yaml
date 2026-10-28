@@ -16,6 +16,9 @@ configuration:
         s3Url: http://192.168.10.161:9000
         serverSideEncryption: "aws:kms"
         kmsKeyId: "minio-backend-default-key"
+      credential:
+        key: velero-credentials
+        name: velero
     
   uploaderType: kopia
   snapshotsEnabled: false

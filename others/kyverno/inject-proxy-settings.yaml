@@ -1,0 +1,219 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: inject-proxy-settings
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inject-proxy-settings-service-account
+  namespace: inject-proxy-settings
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: inject-proxy-settings-bind
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: inject-proxy-settings-service-account
+    namespace: inject-proxy-settings
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inject-proxy-settings-script-config
+  namespace: inject-proxy-settings
+data:
+  inject_proxy_settings.sh: |
+    #!/bin/bash
+    set -euo pipefail
+
+    HOST_ENV_FILE="/host/etc/environment"
+    POLICY_FILE="/tmp/kyverno-proxy-policy.yaml"
+
+    if [ ! -f "${HOST_ENV_FILE}" ]; then
+      echo "ERROR: ${HOST_ENV_FILE} not found"
+      exit 1
+    fi
+
+    CURRENT_CHECKSUM=$(sha256sum "${HOST_ENV_FILE}" | awk '{print $1}')
+    STORED_CHECKSUM=$(kubectl get clusterpolicy inject-proxy-settings \
+      -o jsonpath='{.metadata.annotations.inject-proxy-settings-checksum}' 2>/dev/null || true)
+
+    if [ "${CURRENT_CHECKSUM}" = "${STORED_CHECKSUM}" ]; then
+      echo "No update in ${HOST_ENV_FILE}; skipping ClusterPolicy update"
+      exit 0
+    fi
+
+    echo "Change detected in ${HOST_ENV_FILE}, updating ClusterPolicy..."
+
+    read_proxy_var() {
+      local key="$1"
+      local value
+
+      value=$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "${HOST_ENV_FILE}" | tail -n 1 | sed -E "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//") || true
+      value="${value%\"}"
+      value="${value#\"}"
+      value="${value%\'}"
+      value="${value#\'}"
+
+      printf '%s' "${value}"
+    }
+
+    yaml_escape() {
+      printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+    }
+
+    HTTP_PROXY_RAW=$(read_proxy_var HTTP_PROXY)
+    HTTPS_PROXY_RAW=$(read_proxy_var HTTPS_PROXY)
+    NO_PROXY_RAW=$(read_proxy_var NO_PROXY)
+    http_proxy_raw=$(read_proxy_var http_proxy)
+    https_proxy_raw=$(read_proxy_var https_proxy)
+    no_proxy_raw=$(read_proxy_var no_proxy)
+
+    HTTP_PROXY_VAL=$(yaml_escape "${HTTP_PROXY_RAW}")
+    HTTPS_PROXY_VAL=$(yaml_escape "${HTTPS_PROXY_RAW}")
+    NO_PROXY_VAL=$(yaml_escape "${NO_PROXY_RAW}")
+    http_proxy_val=$(yaml_escape "${http_proxy_raw}")
+    https_proxy_val=$(yaml_escape "${https_proxy_raw}")
+    no_proxy_val=$(yaml_escape "${no_proxy_raw}")
+
+    ENV_ITEMS=""
+    append_env_item() {
+      local env_name="$1"
+      local env_value="$2"
+
+      if [ -n "${env_value}" ]; then
+        ENV_ITEMS="${ENV_ITEMS}
+                    - name: ${env_name}
+                      value: \"${env_value}\""
+      fi
+    }
+
+    append_env_item "HTTP_PROXY" "${HTTP_PROXY_VAL}"
+    append_env_item "HTTPS_PROXY" "${HTTPS_PROXY_VAL}"
+    append_env_item "NO_PROXY" "${NO_PROXY_VAL}"
+    append_env_item "http_proxy" "${http_proxy_val}"
+    append_env_item "https_proxy" "${https_proxy_val}"
+    append_env_item "no_proxy" "${no_proxy_val}"
+
+    ENV_BLOCK=""
+    if [ -n "${ENV_ITEMS}" ]; then
+      ENV_BLOCK="
+                  env:${ENV_ITEMS}"
+    fi
+
+    cat > "${POLICY_FILE}" <<EOF
+    apiVersion: kyverno.io/v1
+    kind: ClusterPolicy
+    metadata:
+      name: inject-proxy-settings
+      annotations:
+        policies.kyverno.io/description: "Inject proxy environment variables and host proxy-related configuration files into Pod containers."
+        policies.kyverno.io/recommended: "true"
+    spec:
+      background: false
+      rules:
+      - name: inject-proxy-env-and-config
+        match:
+          any:
+          - resources:
+              kinds:
+              - Pod
+        preconditions:
+          all:
+          - key: "{{ request.object.spec.containers[].env[].name }}"
+            operator: AllNotIn
+            value:
+            - HTTP_PROXY
+            - HTTPS_PROXY
+            - NO_PROXY
+            - http_proxy
+            - https_proxy
+            - no_proxy
+        mutate:
+          patchStrategicMerge:
+            spec:
+              volumes:
+                - name: dnf-conf
+                  hostPath:
+                    path: /etc/dnf/dnf.conf
+                    type: File
+              containers:
+                - (name): "*"${ENV_BLOCK}
+                  volumeMounts:
+                    - name: dnf-conf
+                      mountPath: /etc/dnf/dnf.conf
+                      readOnly: true
+              =(initContainers):
+                - (name): "*"${ENV_BLOCK}
+                  volumeMounts:
+                    - name: dnf-conf
+                      mountPath: /etc/dnf/dnf.conf
+                      readOnly: true
+              =(ephemeralContainers):
+                - (name): "*"${ENV_BLOCK}
+                  volumeMounts:
+                    - name: dnf-conf
+                      mountPath: /etc/dnf/dnf.conf
+                      readOnly: true
+    EOF
+
+    kubectl apply -f "${POLICY_FILE}"
+    echo "Applied policy from ${POLICY_FILE}"
+
+    kubectl annotate clusterpolicy inject-proxy-settings \
+      inject-proxy-settings-checksum="${CURRENT_CHECKSUM}" \
+      --overwrite
+    echo "Updated checksum annotation to ${CURRENT_CHECKSUM}"
+    exit 0
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: inject-proxy-settings-cronjob
+  namespace: inject-proxy-settings
+spec:
+  schedule: "*/1 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 60
+      template:
+        spec:
+          serviceAccountName: inject-proxy-settings-service-account
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+          containers:
+          - name: inject-proxy-settings-container
+            image: docker.io/alpine/k8s:1.36.2
+            command: ["/script/inject_proxy_settings.sh"]
+            volumeMounts:
+              - name: script-volume
+                mountPath: /script
+              - name: host-environment
+                mountPath: /host/etc/environment
+                readOnly: true
+          restartPolicy: Never
+          volumes:
+            - name: script-volume
+              configMap:
+                name: inject-proxy-settings-script-config
+                items:
+                  - key: inject_proxy_settings.sh
+                    path: inject_proxy_settings.sh
+                    mode: 0755
+            - name: host-environment
+              hostPath:
+                path: /etc/environment
+                type: File

@@ -14,4 +14,4 @@ payload=$(echo -n "{\"role\":\"api_user\"}" | _base64)
 
 signature=$(echo -n "$header.$payload" | openssl dgst -sha256 -hmac "$JWT_SECRET" -binary | _base64)
 
-echo -n "$header.$payload.$signature"
+echo "$header.$payload.$signature"

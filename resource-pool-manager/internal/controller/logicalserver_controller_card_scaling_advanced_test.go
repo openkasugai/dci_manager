@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -721,93 +707,13 @@ var _ = Describe("Advanced card scaling functionality", func() {
 			})
 
 			By("executing reconcile loop - Remove(3->1)(Num): DRPoweredOff", func() {
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Remove(3->1)(Num): DRDecided", func() {
 				ctrlMock = gomock.NewController(GinkgoT())
 				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
-
-				expectedRequestResourceList := &protocdi.ResourceListRequest{
-					ProductInfo:    defaultCdiProductInfo(),
-					CdiInfo:        CdiInfoForCdi1(),
-					GroupName:      "grp1",
-					ExtraParameter: defaultCdiExtraParameter(),
-				}
-				returnResponseResourceList := &protocdi.ResourceListReply{
-					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
-					Data: `{
-						"resources": [{
-							"res_uuid": "10000000-00000000-00000000-00000001",
-							"res_type": "compute",
-							"res_name": "server1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000001",
-							"res_type": "storage",
-							"res_name": "storage1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000002",
-							"res_type": "storage",
-							"res_name": "storage2",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000003",
-							"res_type": "storage",
-							"res_name": "storage3",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000004",
-							"res_type": "storage",
-							"res_name": "storage4",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000005",
-							"res_type": "storage",
-							"res_name": "storage5",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000001",
-							"res_type": "gpu",
-							"res_name": "gpu1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000002",
-							"res_type": "gpu",
-							"res_name": "gpu2",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000003",
-							"res_type": "gpu",
-							"res_name": "gpu3",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000004",
-							"res_type": "gpu",
-							"res_name": "gpu4",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000005",
-							"res_type": "gpu",
-							"res_name": "gpu5",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "40000000-00000000-00000000-00000001",
-							"res_type": "network",
-							"res_name": "nic1",
-							"res_status": 4,
-							"res_op_status": "0"
-						}]}`,
-				}
-				registerCdiResourceListExpectation(ctx, cdiclient, expectedRequestResourceList, returnResponseResourceList)
 
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
@@ -1112,6 +1018,11 @@ var _ = Describe("Advanced card scaling functionality", func() {
 			})
 
 			By("executing reconcile loop - Remove(1->0): DRPoweredOff", func() {
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Remove(1->0): DRDecided", func() {
 				ctrlMock = gomock.NewController(GinkgoT())
 				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
@@ -1546,6 +1457,16 @@ var _ = Describe("Advanced card scaling functionality", func() {
 				}
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow2, returnResponseResourceShow2)
+
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Add(0->2): DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
@@ -1991,6 +1912,16 @@ var _ = Describe("Advanced card scaling functionality", func() {
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow2, returnResponseResourceShow2)
 
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Replace(2): DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
+
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
 					CdiInfo:     CdiInfoForCdi1(),
@@ -2302,6 +2233,11 @@ var _ = Describe("Advanced card scaling functionality", func() {
 			})
 
 			By("executing reconcile loop - Remove(2->0): DRPoweredOff", func() {
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Remove(2->0): DRDecided", func() {
 				ctrlMock = gomock.NewController(GinkgoT())
 				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
@@ -2715,6 +2651,16 @@ var _ = Describe("Advanced card scaling functionality", func() {
 						}]}`,
 				}
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
+
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Add(0->1): DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
@@ -3130,6 +3076,16 @@ var _ = Describe("Advanced card scaling functionality", func() {
 						}]}`,
 				}
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
+
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Replace(1): DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
@@ -3567,6 +3523,16 @@ var _ = Describe("Advanced card scaling functionality", func() {
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow2, returnResponseResourceShow2)
 
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Add(1->3): DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
+
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
 					CdiInfo:     CdiInfoForCdi1(),
@@ -3885,93 +3851,13 @@ var _ = Describe("Advanced card scaling functionality", func() {
 			})
 
 			By("executing reconcile loop - Remove(3->1)(UUID): DRPoweredOff", func() {
+				executeReconcileAndCheckState(ctx, k8sClient, controllerReconciler,
+					"worker1", rpmv1.LogicalServerStateDRDecided)
+			})
+
+			By("executing reconcile loop - Remove(3->1)(UUID): DRDecided", func() {
 				ctrlMock = gomock.NewController(GinkgoT())
 				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
-
-				expectedRequestResourceList := &protocdi.ResourceListRequest{
-					ProductInfo:    defaultCdiProductInfo(),
-					CdiInfo:        CdiInfoForCdi1(),
-					GroupName:      "grp1",
-					ExtraParameter: defaultCdiExtraParameter(),
-				}
-				returnResponseResourceList := &protocdi.ResourceListReply{
-					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
-					Data: `{
-						"resources": [{
-							"res_uuid": "10000000-00000000-00000000-00000001",
-							"res_type": "compute",
-							"res_name": "server1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000001",
-							"res_type": "storage",
-							"res_name": "storage1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000002",
-							"res_type": "storage",
-							"res_name": "storage2",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000003",
-							"res_type": "storage",
-							"res_name": "storage3",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000004",
-							"res_type": "storage",
-							"res_name": "storage4",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000005",
-							"res_type": "storage",
-							"res_name": "storage5",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000001",
-							"res_type": "gpu",
-							"res_name": "gpu1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000002",
-							"res_type": "gpu",
-							"res_name": "gpu2",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000003",
-							"res_type": "gpu",
-							"res_name": "gpu3",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000004",
-							"res_type": "gpu",
-							"res_name": "gpu4",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000005",
-							"res_type": "gpu",
-							"res_name": "gpu5",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "40000000-00000000-00000000-00000001",
-							"res_type": "network",
-							"res_name": "nic1",
-							"res_status": 4,
-							"res_op_status": "0"
-						}]}`,
-				}
-				registerCdiResourceListExpectation(ctx, cdiclient, expectedRequestResourceList, returnResponseResourceList)
 
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),

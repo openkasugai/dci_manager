@@ -335,7 +335,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: argo-events-setup-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/script/deploy_argo-events_resource.sh"]
             volumeMounts:
               - name: script-volume

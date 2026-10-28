@@ -2,6 +2,7 @@ resources:
 - issuer.yaml
 - certificate-webhook.yaml
 - certificate-metrics.yaml
+- certificate-grpc-client.yaml
 
 configurations:
 - kustomizeconfig.yaml

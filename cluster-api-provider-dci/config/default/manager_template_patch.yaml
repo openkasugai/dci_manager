@@ -1,0 +1,5 @@
+# This patch adds the label for provider name to the manager deployment template.
+- op: add
+  # Use escaped '/' in the path to avoid interpreting it as a path separator.
+  path: /spec/template/metadata/labels/cluster.x-k8s.io~1provider
+  value: infrastructure-capdci

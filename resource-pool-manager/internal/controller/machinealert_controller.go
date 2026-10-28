@@ -1,32 +1,19 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
-	"errors"
-
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 
+	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -38,10 +25,6 @@ import (
 	"resource-pool-manager/internal/db/query"
 
 	capdv1 "cluster-api-provider-dci/api/v1beta2"
-
-	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // MachineAlertReconciler reconciles a MachineAlert object
@@ -50,7 +33,7 @@ type MachineAlertReconciler struct {
 	// Scheme is the runtime scheme for the Kubernetes API objects
 	Scheme *runtime.Scheme
 	// Recorder is the event recorder for creating Kubernetes events
-	Recorder record.EventRecorder
+	Recorder events.EventRecorder
 	// query instance for DB access created at SetupWithManager
 	query *query.Query
 	// setting for TTL completed second
@@ -83,7 +66,7 @@ const (
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=dcimachines,verbs=get;list;watch
 // +kubebuilder:rbac:groups=example.com,resources=logicalservers,verbs=get;list;watch
 // +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machines,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=core,resources=events,verbs=create;update;patch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -104,7 +87,7 @@ func (r *MachineAlertReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil // already deleted
 	} else if err != nil {
 		err = fmt.Errorf("failed to fetch MachineAlert: %w", err)
-		r.Recorder.Event(ma, corev1.EventTypeWarning, eventReasonMAFetchingFailed, err.Error())
+		r.Recorder.Eventf(ma, nil, corev1.EventTypeWarning, eventReasonMAFetchingFailed, "Reconciling", err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -195,7 +178,7 @@ func (r *MachineAlertReconciler) doReconcile(
 
 	if err != nil {
 		err = fmt.Errorf("failed to execute Reconcile process for state '%s': %w", lastMA.Status.State, err)
-		r.Recorder.Event(ma, corev1.EventTypeWarning, eventReason, err.Error())
+		r.Recorder.Eventf(ma, nil, corev1.EventTypeWarning, eventReason, "Reconciling", err.Error())
 	}
 
 	return rslt, err
@@ -225,7 +208,7 @@ func (r *MachineAlertReconciler) reconcileInitial(ctx context.Context, ma, lastM
 	ma.Status.State = rpmv1.MachineAlertStateHandling
 
 	logger.Info("End Successfully initializing MachineAlert.")
-	r.Recorder.Eventf(ma, corev1.EventTypeNormal, eventReasonMAStateInitial,
+	r.Recorder.Eventf(ma, nil, corev1.EventTypeNormal, eventReasonMAStateInitial, "Reconciling",
 		"MachineAlert state changed to %s. Initialization is completed", ma.Status.State)
 
 	return ctrl.Result{}, nil
@@ -257,7 +240,7 @@ func (r *MachineAlertReconciler) reconcileHandling(ctx context.Context, ma *rpmv
 	ma.Status.State = rpmv1.MachineAlertStateCompleted
 
 	logger.Info("Succeed to handle alert for MachineAlert")
-	r.Recorder.Eventf(ma, corev1.EventTypeNormal, eventReasonMAStateHandling,
+	r.Recorder.Eventf(ma, nil, corev1.EventTypeNormal, eventReasonMAStateHandling, "Reconciling",
 		"MachineAlert state changed to %s. Alert handling is completed(source is %s, reason is %s, ServerRef is %s/%s)",
 		ma.Status.State, ma.Spec.Source, ma.Spec.Reason, ma.Spec.ServerRef.Namespace, ma.Spec.ServerRef.Name)
 	return ctrl.Result{}, nil
@@ -471,7 +454,8 @@ func (r *MachineAlertReconciler) reconcileCompleted(
 	}
 
 	logger.Info("Expired MachineAlert is deleted successfully")
-	r.Recorder.Event(ma, corev1.EventTypeNormal, eventReasonMAStateCompleted, "MachineAlert is terminated and deleted after TTL expiration")
+	r.Recorder.Eventf(ma, nil, corev1.EventTypeNormal, eventReasonMAStateCompleted, "Reconciling",
+		"MachineAlert is terminated and deleted after TTL expiration")
 	return ctrl.Result{}, nil
 }
 
@@ -535,7 +519,7 @@ func (r *MachineAlertReconciler) doFinalize(ctx context.Context, ma *rpmv1.Machi
 	// any error
 	if err != nil {
 		err = fmt.Errorf("failed to execute Finalizer process for state '%s': %w", lastStatusState, err)
-		r.Recorder.Event(ma, corev1.EventTypeWarning, eventReason, err.Error())
+		r.Recorder.Eventf(ma, nil, corev1.EventTypeWarning, eventReason, "Reconciling", err.Error())
 	}
 
 	return rslt, err
@@ -570,7 +554,7 @@ func (r *MachineAlertReconciler) finalizeFinalized(
 
 	logger := logf.FromContext(ctx)
 	logger.Info("MachineAlert is finalized successfully")
-	r.Recorder.Eventf(ma, corev1.EventTypeNormal, eventReasonMAStateFinalized,
+	r.Recorder.Eventf(ma, nil, corev1.EventTypeNormal, eventReasonMAStateFinalized, "Reconciling",
 		"Finalized successfully %s/%s", ma.Namespace, ma.Name)
 	return ctrl.Result{}, nil
 }

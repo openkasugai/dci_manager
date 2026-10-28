@@ -1,6 +1,0 @@
-apiVersion: v2
-name: capdci
-description: A Helm chart to distribute the project cluster-api-provider-dci
-type: application
-version: v0.4.9
-appVersion: "v0.4.9"

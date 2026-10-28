@@ -1,22 +1,9 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"errors"
 
@@ -27,7 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -47,19 +34,6 @@ import (
 // unique error for not found TenantLogicalInfra
 var errDCIClusterTenantLogicalInfraNotFound = errors.New("related TenantLogicalInfra not found")
 
-const (
-	// Event reasons for normal events
-	eventReasonDCIClusterNormalCreating    = "Creating"
-	eventReasonDCIClusterNormalProvisioned = "Provisioned"
-
-	// Event reasons for warning events
-	eventReasonDCIClusterWarningFetchingFailed     = "FetchingFailed"
-	eventReasonDCIClusterWarningFinalizingFailed   = "FinalizingFailed"
-	eventReasonDCIClusterWarningUnexpectedValue    = "UnexpectedValue"
-	eventReasonDCIClusterWarningInitializingFailed = "InitializingFailed"
-	eventReasonDCIClusterWarningReconcileFailed    = "ReconcileFailed"
-)
-
 // DCIClusterReconciler reconciles a DCICluster object
 type DCIClusterReconciler struct {
 	client.Client
@@ -68,17 +42,32 @@ type DCIClusterReconciler struct {
 	// Log is the logger instance for this reconciler
 	Log logr.Logger
 	// Recorder is the event recorder for creating Kubernetes events
-	Recorder record.EventRecorder
+	Recorder events.EventRecorder
+	// interval for requeue when waiting for ready of dependent resource
+	RequeueInterval time.Duration
 	// TenantLogicalInfraNamespace is the namespace where TenantLogicalInfra resources are created
 	TenantLogicalInfraNamespace string
 }
+
+// dciClusterDoFinalizeResult represents the outcome of doFinalize.
+type dciClusterDoFinalizeResult int
+
+const (
+	// dciClusterDoFinalizeResultContinue means DCICluster is not being deleted; normal reconciliation should proceed.
+	dciClusterDoFinalizeResultContinue dciClusterDoFinalizeResult = iota
+	// dciClusterDoFinalizeResultWaiting means DCICluster is being deleted
+	// but waiting for a dependent resource (e.g. TenantLogicalInfra) to be deleted.
+	dciClusterDoFinalizeResultWaiting
+	// dciClusterDoFinalizeResultCompleted means DCICluster is being deleted and finalization is done (or already was).
+	dciClusterDoFinalizeResultCompleted
+)
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=dciclusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=dciclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=dciclusters/finalizers,verbs=update
 // +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=clusters;machines,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=example.com,resources=tenantlogicalinfras,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=core,resources=events,verbs=create;update;patch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -89,6 +78,8 @@ type DCIClusterReconciler struct {
 //
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.20.4/pkg/reconcile
+//
+//nolint:gocyclo,funlen // This is acceptable to be long function because this is main Reconcile function.
 func (r *DCIClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := r.Log.WithValues("dcicluster", req.Name)
 	ctx = logf.IntoContext(ctx, log)
@@ -100,33 +91,44 @@ func (r *DCIClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	} else if err != nil {
 		err = fmt.Errorf("failed to fetch DCICluster: %w", err)
-		r.Recorder.Event(dciCluster, corev1.EventTypeWarning, eventReasonDCIClusterWarningFetchingFailed, err.Error())
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeWarning, eventReasonWarningFetchingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
 	if err := r.setupFinalizer(ctx, dciCluster); err != nil {
 		err = fmt.Errorf("failed to setup finalizer: %w", err)
-		r.Recorder.Event(dciCluster, corev1.EventTypeWarning, eventReasonDCIClusterWarningFinalizingFailed, err.Error())
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeWarning, eventReasonWarningFinalizingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
 	// Execute　Finalizer logic
 	// Check if the DCICluster is being deleted then finalize it.
-	if finalized, err := r.doFinalize(ctx, dciCluster); err != nil {
+	rsltFinalize, err := r.doFinalize(ctx, dciCluster)
+	if err != nil {
 		err = fmt.Errorf("failed to do finalize: %w", err)
-		r.Recorder.Event(dciCluster, corev1.EventTypeWarning, eventReasonDCIClusterWarningFinalizingFailed, err.Error())
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeWarning, eventReasonWarningFinalizingFailed, eventActionReconciling,
+			err.Error())
 		return ctrl.Result{}, err
-	} else if finalized {
+	}
+	switch rsltFinalize {
+	case dciClusterDoFinalizeResultWaiting:
+		// Waiting for TenantLogicalInfra deletion to complete (not an error).
+		// Requeue will also be triggered by the TenantLogicalInfra watch.
+		// RequeueAfter serves as a fallback in case the rpm controller is temporarily stopped.
+		return ctrl.Result{RequeueAfter: r.RequeueInterval}, nil
+	case dciClusterDoFinalizeResultCompleted:
 		// If DCICluster is being deleted, we should not proceed with reconciliation.
-		log.Info("finalized")
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeNormal, eventReasonNormalCompletedFinalize, eventActionReconciling,
+			"Completed finalize")
 		return ctrl.Result{}, nil
-	} // else continue to reconcile
+	} // else dciClusterDoFinalizeResultContinue: continue to reconcile
 
 	// Fetch the Cluster
 	cluster, err := util.GetOwnerCluster(ctx, r.Client, dciCluster.ObjectMeta)
 	if err != nil {
 		err = fmt.Errorf("failed to get owner cluster: %w", err)
-		r.Recorder.Event(dciCluster, corev1.EventTypeWarning, eventReasonDCIClusterWarningFetchingFailed, err.Error())
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeWarning, eventReasonWarningFetchingFailed, eventActionReconciling,
+			err.Error())
 		return ctrl.Result{}, err
 	}
 	if cluster == nil {
@@ -147,8 +149,9 @@ func (r *DCIClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		DCICluster: dciCluster,
 	})
 	if err != nil {
+		// This case is only for failsafe
 		err = fmt.Errorf("failed to create scope instance: %w", err)
-		r.Recorder.Event(dciCluster, corev1.EventTypeWarning, eventReasonDCIClusterWarningInitializingFailed, err.Error())
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeWarning, eventReasonWarningInitializingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -167,7 +170,7 @@ func (r *DCIClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	default:
 		// this case is only for fail safe
 		err = fmt.Errorf("unexpected DCICluster state: %s", dciCluster.Status.State)
-		r.Recorder.Event(dciCluster, corev1.EventTypeWarning, eventReasonDCIClusterWarningUnexpectedValue, err.Error())
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeWarning, eventReasonWarningUnexpectedValue, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -183,7 +186,7 @@ func (r *DCIClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	// Record error event if reconcile failed
 	if err != nil {
-		r.Recorder.Event(dciCluster, corev1.EventTypeWarning, eventReasonDCIClusterWarningReconcileFailed, err.Error())
+		r.Recorder.Eventf(dciCluster, nil, corev1.EventTypeWarning, eventReasonWarningReconcileFailed, eventActionReconciling, err.Error())
 	}
 
 	return rslt, err
@@ -217,31 +220,39 @@ func (r *DCIClusterReconciler) setupFinalizer(ctx context.Context, dciCluster *c
 	return nil
 }
 
-// doFinalize cleanups related resources and remove finalizer if DCICluster is being deleted
-// and returns whether the DCICluster is being deleted or not.
+// doFinalize cleanups related resources and remove finalizer if DCICluster is being deleted.
+// Returns dciClusterDoFinalizeResult indicating whether to continue reconciliation, wait, or stop.
 //
 //nolint:dupl // Similar logic is intentionally reused for clarity and maintainability across resources.
-func (r *DCIClusterReconciler) doFinalize(ctx context.Context, dciCluster *capdv1.DCICluster) (bool, error) {
+func (r *DCIClusterReconciler) doFinalize(ctx context.Context, dciCluster *capdv1.DCICluster) (dciClusterDoFinalizeResult, error) {
 	lastDCICluster := dciCluster.DeepCopy()
 	// Check if the DCICluster is being deleted.
 	if !dciCluster.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(dciCluster, capdv1.DCIClusterFinalizerName) {
 			// clean up resources before removing finalizer.
-			if err := r.cleanupOnFinalize(ctx, dciCluster); err != nil {
-				return true, fmt.Errorf("failed to clean up on finalize: %w", err)
+			waiting, err := r.cleanupOnFinalize(ctx, dciCluster)
+			if err != nil {
+				return dciClusterDoFinalizeResultCompleted, fmt.Errorf("failed to clean up on finalize: %w", err)
+			}
+			if waiting {
+				// TenantLogicalInfra deletion in progress; requeue will be triggered by the TenantLogicalInfra watch.
+				return dciClusterDoFinalizeResultWaiting, nil
 			}
 			controllerutil.RemoveFinalizer(dciCluster, capdv1.DCIClusterFinalizerName)
 			if err := r.Patch(ctx, dciCluster, client.MergeFrom(lastDCICluster)); err != nil {
-				return true, fmt.Errorf("failed to remove finalizer: %w", err)
+				return dciClusterDoFinalizeResultCompleted, fmt.Errorf("failed to remove finalizer: %w", err)
 			}
 		}
-		return true, nil
+		return dciClusterDoFinalizeResultCompleted, nil
 	}
-	return false, nil
+	return dciClusterDoFinalizeResultContinue, nil
 }
 
 // clean up related resources when finalizing DCICluster.
-func (r *DCIClusterReconciler) cleanupOnFinalize(ctx context.Context, dciCluster *capdv1.DCICluster) error {
+// Returns: (waiting, err)
+//   - waiting: true if still waiting for TenantLogicalInfra to be fully deleted (not an error)
+//   - err: non-nil only for unexpected errors
+func (r *DCIClusterReconciler) cleanupOnFinalize(ctx context.Context, dciCluster *capdv1.DCICluster) (bool, error) {
 	log := logf.FromContext(ctx)
 	// delete TenantLogicalInfra resource
 	// Limitation: For rare cases such as when Ref is empty
@@ -251,20 +262,27 @@ func (r *DCIClusterReconciler) cleanupOnFinalize(ctx context.Context, dciCluster
 	tenantLogicalInfra, err := r.getRelatedTenantLogicalInfra(ctx, dciCluster)
 	if errors.Is(err, errDCIClusterTenantLogicalInfraNotFound) {
 		// nothing to do
-		return nil
+		return false, nil
 	} else if err != nil {
-		return fmt.Errorf("failed to get related TenantLogicalInfra: %w", err)
+		return false, fmt.Errorf("failed to get related TenantLogicalInfra: %w", err)
+	}
+
+	if !tenantLogicalInfra.DeletionTimestamp.IsZero() {
+		// TenantLogicalInfra deletion already requested, waiting for it to complete
+		log.Info("Waiting for TenantLogicalInfra to be deleted", "name", tenantLogicalInfra.Name, "namespace", tenantLogicalInfra.Namespace)
+		return true, nil
 	}
 
 	if err := r.Delete(ctx, tenantLogicalInfra); apierrors.IsNotFound(err) {
 		log.Info("failsafe: expired TenantLogicalInfra is already deleted")
-		return nil
+		return false, nil
 	} else if err != nil {
-		return fmt.Errorf("failed to delete expired TenantLogicalInfra: %w", err)
+		return false, fmt.Errorf("failed to delete expired TenantLogicalInfra: %w", err)
 	}
 
-	log.Info("TenantLogicalInfra is deleted successfully")
-	return nil
+	log.Info("TenantLogicalInfra deletion requested, waiting for it to be deleted", "name", tenantLogicalInfra.Name,
+		"namespace", tenantLogicalInfra.Namespace)
+	return true, nil
 }
 
 // tenantLogicalInfraToDCICluster handles events for TenantLogicalInfra resources
@@ -392,7 +410,7 @@ func (r *DCIClusterReconciler) reconcileCreateTenantLogicalInfra(
 	log.Info("Create TenantLogicalInfra resource successfully.")
 	clusterScope.DCICluster.Status.Initialization.Provisioned = ptr.To(false)
 	clusterScope.DCICluster.Status.State = capdv1.DCIClusterStatusStateCreating
-	r.Recorder.Eventf(clusterScope.DCICluster, corev1.EventTypeNormal, eventReasonDCIClusterNormalCreating,
+	r.Recorder.Eventf(clusterScope.DCICluster, nil, corev1.EventTypeNormal, eventReasonNormalCreating, eventActionReconciling,
 		"TenantLogicalInfra(%s) has been created successfully", tenantLogicalInfra.Name)
 	return ctrl.Result{}, nil
 }
@@ -423,7 +441,7 @@ func (r *DCIClusterReconciler) reconcileCheckTenantLogicalInfraReady(
 	log.Info("Status.state of the TenantLogicalInfra resource is fully issued.")
 	clusterScope.DCICluster.Status.Initialization.Provisioned = ptr.To(true)
 	clusterScope.DCICluster.Status.State = capdv1.DCIClusterStatusStateProvisioned
-	r.Recorder.Eventf(clusterScope.DCICluster, corev1.EventTypeNormal, eventReasonDCIClusterNormalProvisioned,
+	r.Recorder.Eventf(clusterScope.DCICluster, nil, corev1.EventTypeNormal, eventReasonNormalProvisioned, eventActionReconciling,
 		"TenantLogicalInfra(%s) is now provisioned and ready", tenantLogicalInfra.Name)
 	return ctrl.Result{}, nil
 }

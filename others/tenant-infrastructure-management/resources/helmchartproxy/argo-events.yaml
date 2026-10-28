@@ -9,6 +9,7 @@ spec:
       monitoring: enabled
   repoURL: https://argoproj.github.io/argo-helm
   chartName: argo-events
+  releaseName: argo-events
   version: 2.4.20
   namespace: argo-events
   options:

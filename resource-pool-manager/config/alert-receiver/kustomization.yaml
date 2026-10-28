@@ -1,6 +1,5 @@
 # Value of these fields are set in the config/default/kustomization.yaml too.
 namespace: resource-pool-manager-system
-namePrefix: resource-pool-manager-
 
 resources:
 - rbac

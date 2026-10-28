@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -32,7 +18,7 @@ import (
 	pkgruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -53,7 +39,7 @@ import (
 
 var _ = Describe("MachineAlert Controller SetupWithManager", Label("ma", "setup"), func() {
 	Context("When setting up with a manager with setting up database", func() {
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeEach(func() {
 			Expect(testDB.SetupDB(testdb.TestDBTypeDefault)).To(Succeed())
@@ -135,11 +121,11 @@ var _ = Describe("MachineAlert Controller Methods directly calling", Label("ma",
 			resourceName      = "ma-valid-direct-call"
 			resourceNamespace = testNamespace
 		)
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 		BeforeEach(func() {
@@ -516,10 +502,10 @@ var _ = Describe("MachineAlert Controller", Label("ma", "controller"), func() {
 		const testNamespace = "default"
 		const dciMngNamespace = testClusterNamespace
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -2689,11 +2675,11 @@ var _ = Describe("MachineAlert Controller", Label("ma", "controller"), func() {
 		const testNamespace = "default"
 		const dciMngNamespace = testClusterNamespace
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -3431,10 +3417,10 @@ var _ = Describe("MachineAlert Controller with error", Label("ma", "controller",
 		const testNamespace = "default"
 		const dciMngNamespace = testClusterNamespace
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -5379,7 +5365,7 @@ var _ = Describe("MachineAlert Controller with error", Label("ma", "controller",
 
 var _ = Describe("MachineAlert Controller with mock error", Label("ma", "controller", "mock", "error"), func() {
 
-	fakeRecorder := (*record.FakeRecorder)(nil)
+	fakeRecorder := (*events.FakeRecorder)(nil)
 
 	// reconcile func for succeed Initial state
 	executeReconcileNormalInitial := func(
@@ -5708,7 +5694,7 @@ var _ = Describe("MachineAlert Controller with mock error", Label("ma", "control
 		const dciMngNamespace = testClusterNamespace
 
 		BeforeAll(func() {
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -8504,7 +8490,7 @@ var _ = Describe("MachineAlert Controller with mock error", Label("ma", "control
 		const dciMngNamespace = testClusterNamespace
 
 		BeforeAll(func() {
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -11296,7 +11282,7 @@ var _ = Describe("MachineAlert Controller with mock error", Label("ma", "control
 		const dciMngNamespace = testClusterNamespace
 
 		BeforeAll(func() {
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -13855,10 +13841,10 @@ var _ = Describe("MachineAlert Controller for Integration Tests", Label("ma", "c
 		const testNamespace = "default"
 		const dciMngNamespace = testClusterNamespace
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -14340,11 +14326,11 @@ var _ = Describe("MachineAlert Controller for Integration Tests", Label("ma", "c
 		const testNamespace = "default"
 		const dciMngNamespace = testClusterNamespace
 
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 		})
 
@@ -14821,7 +14807,7 @@ var _ = Describe("MachineAlert Controller for Integration Tests", Label("ma", "c
 })
 
 func newMachineAlertReconcilerEnvtest(c client.Client, s *pkgruntime.Scheme, q *query.Query,
-	eventRecorder record.EventRecorder,
+	eventRecorder events.EventRecorder,
 	resourcePoolNamespace string, ttlSeconds int) *MachineAlertReconciler {
 	return &MachineAlertReconciler{
 		Client:                   c,

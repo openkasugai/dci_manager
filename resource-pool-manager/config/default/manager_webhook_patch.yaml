@@ -6,14 +6,6 @@
   path: /spec/template/spec/containers/0/args/-
   value: --webhook-cert-path=/tmp/k8s-webhook-server/serving-certs
 
-# Add the volumeMount for the webhook certificates
-- op: add
-  path: /spec/template/spec/containers/0/volumeMounts/-
-  value:
-    mountPath: /tmp/k8s-webhook-server/serving-certs
-    name: webhook-certs
-    readOnly: true
-
 # Add the port configuration for the webhook server
 - op: add
   path: /spec/template/spec/containers/0/ports/-
@@ -22,10 +14,3 @@
     name: webhook-server
     protocol: TCP
 
-# Add the volume configuration for the webhook certificates
-- op: add
-  path: /spec/template/spec/volumes/-
-  value:
-    name: webhook-certs
-    secret:
-      secretName: webhook-server-cert

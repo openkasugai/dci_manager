@@ -64,7 +64,7 @@ data:
         grafana:
           enabled: true
           image:
-            tag: 12.3.0
+            tag: 13.1.2
           adminUser: admin
           adminPassword: ******
           datasources:
@@ -142,7 +142,7 @@ data:
         prometheus:
           prometheusSpec:
             image:
-              tag: v3.5.0
+              tag: v3.13.2-distroless
             storageSpec:
               volumeClaimTemplate:
                 spec:
@@ -170,6 +170,14 @@ data:
         prometheusOperator:
           nodeSelector:
             node-role.kubernetes.io/control-plane: ""
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+                      app.kubernetes.io/instance: prometheus-b
+                  topologyKey: kubernetes.io/hostname
           tolerations:
             - key: "node-role.kubernetes.io/control-plane"
               operator: "Exists"
@@ -188,7 +196,7 @@ data:
           alertmanagerSpec:
             replicas: 3
             image:
-              tag: v0.30.1
+              tag: v0.33.1
             nodeSelector:
               node-role.kubernetes.io/control-plane: ""
             tolerations:
@@ -214,8 +222,8 @@ data:
                   url: "http://alertmanager-webhook-eventsource-svc.argo-events.svc.cluster.local:12002/alertmanager-temporal-trigger"
           podDisruptionBudget:
             enabled: true
+            minAvailable: null
             maxUnavailable: 1
-            minAvailable: ""
         EOF
 
         cat <<'EOF' > /tmp/patch-b.yaml
@@ -224,7 +232,7 @@ data:
         grafana:
           enabled: true
           image:
-            tag: 12.3.0
+            tag: 13.1.2
           adminUser: admin
           adminPassword: ******
           sidecar:
@@ -310,7 +318,7 @@ data:
               matchLabels:
                 release: prometheus
             image:
-              tag: v3.5.0
+              tag: v3.13.2-distroless
             storageSpec:
               volumeClaimTemplate:
                 spec:
@@ -342,6 +350,14 @@ data:
         prometheusOperator:
           nodeSelector:
             node-role.kubernetes.io/control-plane: ""
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+                      app.kubernetes.io/instance: prometheus
+                  topologyKey: kubernetes.io/hostname
           tolerations:
             - key: "node-role.kubernetes.io/control-plane"
               operator: "Exists"
@@ -362,24 +378,24 @@ data:
             fi
         done
 
-        wget -q https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -O /usr/local/bin/yq
+        curl -o /usr/local/bin/yq -L https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
         chmod +x /usr/local/bin/yq
 
         helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 
-        helm pull prometheus-community/kube-prometheus-stack --version 81.2.0
+        helm pull prometheus-community/kube-prometheus-stack --version 88.1.5
 
         tar xzvf kube-prometheus-stack*.tgz -C /tmp
 
         yq -i eval-all '. as $item ireduce ({}; . * $item)' /tmp/kube-prometheus-stack/values.yaml /tmp/patch-a.yaml
 
-        helm upgrade --install prometheus prometheus-community/kube-prometheus-stack --version 81.2.0 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
+        helm upgrade --install prometheus prometheus-community/kube-prometheus-stack --version 88.1.5 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
 
         tar xzvf kube-prometheus-stack*.tgz -C /tmp
 
         yq -i eval-all '. as $item ireduce ({}; . * $item)' /tmp/kube-prometheus-stack/values.yaml /tmp/patch-b.yaml
 
-        helm upgrade --install prometheus-b prometheus-community/kube-prometheus-stack --version 81.2.0 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
+        helm upgrade --install prometheus-b prometheus-community/kube-prometheus-stack --version 88.1.5 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
 
         echo "Finish install_prometheus.sh"
 
@@ -401,7 +417,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: prometheus-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/script/install_prometheus.sh"]
             volumeMounts:
               - name: script-volume

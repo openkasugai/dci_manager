@@ -10,8 +10,8 @@ resource-pool-manager manages the lifecycle of infrastructure-related custom res
 - go version v1.26.2+
 - buildah
 - helm version v3+
-- kubectl version v1.34.2+.
-- Access to a Kubernetes v1.34.2+ cluster.
+- kubectl version v1.36.3+.
+- Access to a Kubernetes v1.36.3+ cluster.
 
 ### To Deploy on the cluster
 
@@ -86,21 +86,36 @@ kubectl apply -f https://raw.githubusercontent.com/<org>/resource-pool-manager/<
 
 ### By providing a Helm Chart
 
-1. Build the chart using the optional helm plugin
+1. Generate Helm chart artifacts using the standard project workflow.
 
 ```sh
-kubebuilder edit --plugins=helm/v1-alpha
+make helmchart \
+    IMG=<some-registry>/resource-pool-manager:tag \
+    ALERT_RECEIVER_IMG=<some-registry>/rpm-alert-receiver:tag
 ```
 
-2. See that a chart was generated under 'dist/chart', and users
-can obtain this solution from there.
+2. Confirm the generated artifacts.
 
-**NOTE:** If you change the project, you need to update the Helm Chart
-using the same command above to sync the latest changes. Furthermore,
-if you create webhooks, you need to use the above command with
-the '--force' flag and manually ensure that any custom configuration
-previously added to 'dist/chart/values.yaml' or 'dist/chart/manager/manager.yaml'
-is manually re-applied afterwards.
+- `dist/chart/*` (chart sources)
+- `dist/resource-pool-manager-<version>.tgz` (packaged chart)
+
+**NOTE:** Helm Plugin v2-alpha generates chart sources from `dist/install.yaml`.
+In this repository, `make helmchart` is the recommended command because it runs the full workflow:
+
+- `make build-installer` to regenerate `dist/install.yaml`
+- manifest split for alert-receiver (`dist/install-controller-manager.yaml`, `dist/install-alert-receiver.yaml`)
+- `kubebuilder edit --plugins=helm/v2-alpha --manifests=dist/install-controller-manager.yaml`
+- yq-based generation of `dist/chart/templates/alert-receiver/resources.yaml`
+- copy overrides from `helm/patches/chart/*` and package the chart
+
+Update `config/default/*` first when changing manifests, then run
+`make helmchart` to regenerate `dist/install.yaml`, `dist/chart/*`, and `dist/*.tgz`.
+When manifests change, also verify chart overrides under `helm/patches/chart` remain consistent with the regenerated chart.
+`kubebuilder` is resolved from PATH by default.
+Override with `KUBEBUILDER_BIN` when a specific binary is required.
+
+If you run `kubebuilder edit` directly for troubleshooting,
+`--force` regenerates preserved files except `Chart.yaml`.
 
 ## Contributing
 // TODO(user): Add detailed information on how you would like others to contribute to this project
@@ -108,18 +123,3 @@ is manually re-applied afterwards.
 **NOTE:** Run `make help` for more information on all potential `make` targets
 
 More information can be found via the [Kubebuilder Documentation](https://book.kubebuilder.io/introduction.html)
-
-## License
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-

@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -32,12 +18,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	events "k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	rpmv1 "resource-pool-manager/api/v1"
 
@@ -58,14 +45,14 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 			requeueInterval  = time.Second * 10
 		)
 		reconciler := (*DCIMachineReconciler)(nil)
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 			// setup mock ClusterCache
 			mockClusterCache := mock.NewMockClusterCache(gomock.NewController(GinkgoT()))
 			mockClusterCache.EXPECT().GetClient(gomock.Any(), gomock.Any()).Return(k8sClientWorkload, nil).AnyTimes()
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 			// setup reconciler instance
 			reconciler = &DCIMachineReconciler{
@@ -138,6 +125,85 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 			}
 		})
 
+		executeSpareNodeNormalFinalize := func(dciMachine *capdv1.DCIMachine) {
+			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
+
+			// add finalizer to logicalserver for test
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(dciMachine.Status.LogicalServerRef).NotTo(BeNil())
+			lsNamespacedName := types.NamespacedName{
+				Name:      dciMachine.Status.LogicalServerRef.Name,
+				Namespace: dciMachine.Status.LogicalServerRef.Namespace,
+			}
+			ls := &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved := ls.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(ls, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			// delete DCIMachine resource
+			By("deleting DCIMachine resource")
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
+
+			By("executing Reconcile of finalize processing")
+			result, err := reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(ls, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{}))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(HaveOccurred()) // already deleted
+
+			// normally deletion by garbage collection of owner reference in real cluster
+			By("deleting LogicalServer resource manually in envtest")
+			lsName := req.Namespace + "-" + req.Name
+			lsNamespacedName = types.NamespacedName{
+				Name:      lsName,
+				Namespace: rpmNamespace,
+			}
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
+			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
+		}
 		executeSpareNodeSettingProviderID := func(dciMachine *capdv1.DCIMachine) *capdv1.DCIMachine {
 			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
 
@@ -168,27 +234,6 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
-
-			// delete DCIMachine resource
-			By("deleting DCIMachine resource")
-			dciMachine = &capdv1.DCIMachine{}
-			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
-
-			By("executing Reconcile of finalize processing")
-			_, err = reconciler.Reconcile(ctx, req)
-			Expect(err).To(Succeed())
-
-			// normally deletion by garbage collection of owner reference in real cluster
-			By("deleting LogicalServer resource manually in envtest")
-			lsName := req.Namespace + "-" + req.Name
-			lsNamespacedName := types.NamespacedName{
-				Name:      lsName,
-				Namespace: rpmNamespace,
-			}
-			ls := &rpmv1.LogicalServer{}
-			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
-			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
 
 			return dciMachine
 
@@ -674,6 +719,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine, and Spare node select by linear Memory num, Composed ", Label("machine", "reconciler", "Normal", "SpareNode"), func() {
@@ -767,6 +813,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine, and Spare node select by same diff score, high priority, with COTS ", Label("machine", "reconciler", "Normal", "SpareNode"), func() {
@@ -876,6 +923,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("already exist same logicalServer(other consumed ls, have annotation of card scaling, ls of spare node), this case is choice spare resource", Label("machine", "reconciler", "Normal", "SpareNode"), func() {
@@ -1006,6 +1054,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("already exist same logicalServer(other consumed ls, have annotation of card scaling, ls of spare node), this case is no choice, new created ls", Label("machine", "reconciler", "Normal", "SpareNode"), func() {
@@ -1137,6 +1186,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node, combination t
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 	})
 })
@@ -1154,14 +1204,14 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 			requeueInterval  = time.Second * 10
 		)
 		reconciler := (*DCIMachineReconciler)(nil)
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 			// setup mock ClusterCache
 			mockClusterCache := mock.NewMockClusterCache(gomock.NewController(GinkgoT()))
 			mockClusterCache.EXPECT().GetClient(gomock.Any(), gomock.Any()).Return(k8sClientWorkload, nil).AnyTimes()
 
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 			// setup reconciler instance
 			reconciler = &DCIMachineReconciler{
@@ -1234,6 +1284,85 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 			}
 		})
 
+		executeSpareNodeNormalFinalize := func(dciMachine *capdv1.DCIMachine) {
+			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
+
+			// add finalizer to logicalserver for test
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(dciMachine.Status.LogicalServerRef).NotTo(BeNil())
+			lsNamespacedName := types.NamespacedName{
+				Name:      dciMachine.Status.LogicalServerRef.Name,
+				Namespace: dciMachine.Status.LogicalServerRef.Namespace,
+			}
+			ls := &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved := ls.DeepCopy()
+			dummyLsFinalizerName := "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.AddFinalizer(ls, dummyLsFinalizerName) // test for DCIMachine Finalizer
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			// delete DCIMachine resource
+			By("deleting DCIMachine resource")
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
+
+			By("executing Reconcile of finalize processing")
+			result, err := reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog := popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			By("executing Reconcile of finalize processing , waiting logicalServer deleted.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{RequeueAfter: requeueInterval}))
+
+			By("asserting Event resource")
+			// assert Empty events
+			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
+			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
+			Expect(controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)).To(BeTrue())
+
+			// delete finalizer to logicalserver for test
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(Succeed())
+			lsSaved = ls.DeepCopy()
+			dummyLsFinalizerName = "infrastructure.cluster.x-k8s.io/dummyLogicalServe"
+			controllerutil.RemoveFinalizer(ls, dummyLsFinalizerName)
+			Expect(k8sClient.Patch(ctx, ls, client.MergeFrom(lsSaved))).To(Succeed())
+
+			By("executing Reconcile of finalize processing , completed finalizer.")
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(Succeed())
+			Expect(result).To(Equal(ctrl.Result{}))
+
+			dciMachine = &capdv1.DCIMachine{}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(HaveOccurred()) // already deleted
+
+			// normally deletion by garbage collection of owner reference in real cluster
+			By("deleting LogicalServer resource manually in envtest")
+			lsName := req.Namespace + "-" + req.Name
+			lsNamespacedName = types.NamespacedName{
+				Name:      lsName,
+				Namespace: rpmNamespace,
+			}
+			ls = &rpmv1.LogicalServer{}
+			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
+			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
+		}
 		executeSpareNodeSettingProviderID := func(dciMachine *capdv1.DCIMachine) *capdv1.DCIMachine {
 			req := newCtrlRequestEnvtest(dciMachine.Name, dciMachine.Namespace)
 
@@ -1264,27 +1393,6 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 			// assert Empty events
 			assertEventLen, assertEventLog = popRecorderEvents(fakeRecorder.Events)
 			Expect(assertEventLen).To(Equal(0), fmt.Sprintf("stored len(%d), unexpected events found: [%s]", assertEventLen, assertEventLog))
-
-			// delete DCIMachine resource
-			By("deleting DCIMachine resource")
-			dciMachine = &capdv1.DCIMachine{}
-			Expect(k8sClient.Get(ctx, req.NamespacedName, dciMachine)).To(Succeed())
-			Expect(k8sClient.Delete(ctx, dciMachine)).To(Succeed())
-
-			By("executing Reconcile of finalize processing")
-			_, err = reconciler.Reconcile(ctx, req)
-			Expect(err).To(Succeed())
-
-			// normally deletion by garbage collection of owner reference in real cluster
-			By("deleting LogicalServer resource manually in envtest")
-			lsName := req.Namespace + "-" + req.Name
-			lsNamespacedName := types.NamespacedName{
-				Name:      lsName,
-				Namespace: rpmNamespace,
-			}
-			ls := &rpmv1.LogicalServer{}
-			Expect(k8sClient.Get(ctx, lsNamespacedName, ls)).To(HaveOccurred()) // already deleted
-			Expect(k8sClient.Delete(ctx, ls)).To(HaveOccurred())                // already deleted
 
 			return dciMachine
 
@@ -1536,6 +1644,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, Composed 1 ls spec no gpu", Label("machine", "reconciler", "Normal", "SpareNode"), func() {
@@ -1705,6 +1814,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, Composed 2 ls spec have gpu with dcimachin have gpu", Label("machine", "reconciler", "Normal", "SpareNode"), func() {
@@ -1879,6 +1989,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, Composed 3 ls spec have gpu with dcimachin no gpu", Label("machine", "reconciler", "Normal", "SpareNode"), func() {
@@ -2042,6 +2153,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 1", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -2239,6 +2351,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 2 CheckType not ServerType", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -2432,6 +2545,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 3-A CheckType not unmatch(req COTS, status not)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -2628,6 +2742,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 3-B CheckType not unmatch(req Composed, status not)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -2826,6 +2941,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 3-C CheckType not unmatch(req ComposedOrCOTS, status not Composed)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -3023,6 +3139,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 4-A-1 CheckSpec not unmatch(Location is nil,loc peir)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -3220,6 +3337,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 4-A-2 CheckSpec not unmatch(Location is loc,nil peir)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -3418,6 +3536,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 4-A-3 CheckSpec not unmatch(Location is dc1,dc12 peir)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -3616,6 +3735,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 4-B-1 CheckSpec not unmatch(OS is nil,not peir)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -3820,6 +3940,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 4-B-2 CheckSpec not unmatch(OS is not,nil peir)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -4024,6 +4145,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 4-B-3 CheckSpec not unmatch(OS is A, B unmatch peir)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -4225,6 +4347,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 5-1 CheckStatus not unmatch(less CPU)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -4429,6 +4552,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 5-2 CheckStatus not unmatch(less Memory)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -4633,6 +4757,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 5-3 CheckStatus not unmatch(less Storage)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -4837,6 +4962,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 5-4-A CheckStatus not unmatch(nil NIC)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -5041,6 +5167,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 5-4-B CheckStatus not unmatch(nil NIC)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -5245,6 +5372,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 6-1 CheckStatusGPU not unmatch(COTS and GPU 0)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -5453,6 +5581,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 6-1 CheckStatusGPU not unmatch(COTS and GPU num less)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -5661,6 +5790,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 
 		It("should succeed tests for state transitions through the lifecycle of DCIMachine and roleType Worker, and Spare node, unmatch validation 6-1 CheckStatusGPU not unmatch(Composed and GPU model)", Label("machine", "reconciler", "Semi-Normal", "SpareNode"), func() {
@@ -5869,6 +5999,7 @@ var _ = Describe("DCIMachine Controller Reconciler for Spare Node", Label("machi
 
 			// case : state is DCIMachineStatusStateSettingProviderID. state changes to DCIMachineStatusStateProvisioned.
 			executeSpareNodeSettingProviderID(dciMachine)
+			executeSpareNodeNormalFinalize(dciMachine)
 		})
 	})
 })
@@ -5888,7 +6019,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			// variables for reconciler
 			reconciler *DCIMachineReconciler
 			// variables for event recorder
-			fakeRecorder *record.FakeRecorder
+			fakeRecorder *events.FakeRecorder
 			// variables for dummy error
 			errDummy = errors.New("dummy error")
 			_        = errDummy
@@ -5901,7 +6032,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 
 		BeforeAll(func() {
 			// setup event recorder
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 
 			// setup reconciler instance
@@ -6260,7 +6391,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			//   -> setSparePatternToLogicalServer
 			//     -> generateObjectReference ng
 			cntScheme := 0
-			cntSchemeError := []int{2}
+			cntSchemeError := []int{1}
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -6330,7 +6461,7 @@ var _ = Describe("DCIMachine Controller Reconciler use mock", Label("machine", "
 			// -> updateSpareLogicalServer
 			//   -> generateObjectReference ng
 			cntScheme := 0
-			cntSchemeError := []int{3}
+			cntSchemeError := []int{2}
 			mockClient.EXPECT().Scheme().AnyTimes().DoAndReturn(
 				func() *runtime.Scheme {
 					cntScheme++
@@ -6471,7 +6602,7 @@ var _ = Describe("DCIMachine Controller Methods directly calling", Label("machin
 			hostName         = "03c44a72-6c68-4109-b0a5-f158a3b6249e"
 		)
 		reconciler := (*DCIMachineReconciler)(nil)
-		fakeRecorder := (*record.FakeRecorder)(nil)
+		fakeRecorder := (*events.FakeRecorder)(nil)
 
 		BeforeAll(func() {
 			// setup mock ClusterCache
@@ -6479,7 +6610,7 @@ var _ = Describe("DCIMachine Controller Methods directly calling", Label("machin
 			mockClusterCache.EXPECT().GetClient(gomock.Any(), gomock.Any()).Return(k8sClientWorkload, nil).AnyTimes()
 
 			// setup event recorder
-			fakeRecorder = record.NewFakeRecorder(100)
+			fakeRecorder = events.NewFakeRecorder(100)
 			fakeRecorder.Events = make(chan string, 100)
 
 			// setup reconciler instance

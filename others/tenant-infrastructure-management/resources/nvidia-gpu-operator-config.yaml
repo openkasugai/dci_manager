@@ -9,6 +9,11 @@ data:
     kind: Namespace
     metadata:
       name: gpu-operator
+  dra-driver-nvidia-gpu-namespace.yaml: |
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: dra-driver-nvidia-gpu
   nvidia-gpu-operator-serviceaccount.yaml: |
     apiVersion: v1
     kind: ServiceAccount
@@ -44,23 +49,30 @@ data:
       name: gpu-operator-values-config
       namespace: gpu-operator
     data:
-      gpu-operator-values-patch.yaml: |
+      gpu-operator-values.yaml: |
+        clusterPolicy:
+          deployCR: true
+        gpuCluster:
+          deployCR: false
         driver:
+          nvidiaDriverCRD:
+            enabled: false
           repository: nvcr.io/nvidia
           image: driver
-          version: 580.105.08
+          version: "595.91.07"
           rdma:
             enabled: true
           kernelModuleConfig:
             name: "kernel-module-params"
         toolkit:
-          version: v1.18.1
+          version: v1.20.0
         devicePlugin:
           enabled: "false"
         dcgmExporter:
-          repository: ${K8S_NODE_IP_ADDRESS}:30003/offerings
+          enablePodLabels: true
+          repository: nvcr.io/nvidia/k8s
           image: dcgm-exporter
-          version: 4.4.2-4.7.0-corefix
+          version: 4.6.0-4.8.3-distroless
           env:
             - name: DCGM_EXPORTER_KUBERNETES
               value: "true"
@@ -152,18 +164,20 @@ data:
               # DCGM_FI_PROF_PIPE_FP16_ACTIVE,   gauge, Ratio of cycles the fp16 pipes are active.
               DCGM_FI_PROF_PCIE_TX_BYTES,      gauge, The rate of data transmitted over the PCIe bus - including both protocol headers and data payloads - in bytes per second.
               DCGM_FI_PROF_PCIE_RX_BYTES,      gauge, The rate of data received over the PCIe bus - including both protocol headers and data payloads - in bytes per second.
+          serviceMonitor:
+            enabled: false
         gfd:
           enabled: "true"
           repository: nvcr.io/nvidia
           image: k8s-device-plugin
-          version: v0.18.0
+          version: v0.20.0
         mig:
           strategy: mixed
         migManager:
           enabled: "true"
           repository: nvcr.io/nvidia/cloud-native
           image: k8s-mig-manager
-          version: v0.13.0
+          version: v0.15.0
           imagePullPolicy: IfNotPresent
           imagePullSecrets: []
           env: []
@@ -233,34 +247,29 @@ data:
               effect: "NoSchedule"
           containers:
           - name: nvidia-gpu-operator-install-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/bin/sh","-c"]
             args: ["
-            export K8S_NODE_IP_ADDRESS=`kubectl get pods -n kube-system | grep kube-vip | awk '{print $1}' | head -n 1 | xargs -I {} kubectl get pod {} -n kube-system -o jsonpath='{.spec.containers[0].env[?(@.name==\"vip_address\")].value}'` && \
-            envsubst < /script/patch/gpu-operator-values-patch.yaml > /work/gpu-operator-values.yaml && \
             helm repo add nvidia https://helm.ngc.nvidia.com/nvidia && \
             helm repo update && \
-            helm install --wait --generate-name -n gpu-operator nvidia/gpu-operator --version=v25.10.0 -f /work/gpu-operator-values.yaml"
+            helm upgrade --install gpu-operator nvidia/gpu-operator --version=v26.7.0 -n gpu-operator -f /script/gpu-operator-values.yaml && \
+            helm upgrade --install dra-driver-nvidia-gpu oci://registry.k8s.io/dra-driver-nvidia/charts/dra-driver-nvidia-gpu \
+            --version 0.5.0 \
+            --namespace dra-driver-nvidia-gpu \
+            --set gpuResourcesEnabledOverride=true \
+            --set nvidiaDriverRoot=/run/nvidia/driver"
             ]
             volumeMounts:
-              - name: script-dir
-                mountPath: /script
               - name: script-volume
-                mountPath: /script/patch
-              - name: patch-work
-                mountPath: /work
+                mountPath: /script
           volumes:
             - name: script-volume
               configMap:
                 name: gpu-operator-values-config
                 items:
-                  - key: gpu-operator-values-patch.yaml
-                    path: gpu-operator-values-patch.yaml
+                  - key: gpu-operator-values.yaml
+                    path: gpu-operator-values.yaml
                     mode: 0600
-            - name: script-dir
-              emptyDir: {}
-            - name: patch-work
-              emptyDir: {}
           restartPolicy: Never
       ttlSecondsAfterFinished: 300
 

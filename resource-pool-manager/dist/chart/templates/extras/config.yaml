@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+  name: resource-pool-manager-config
+  namespace: {{ .Release.Namespace }}
+data:
+  config.yaml: |-
+{{ .Values.config.configYaml | nindent 4 }}

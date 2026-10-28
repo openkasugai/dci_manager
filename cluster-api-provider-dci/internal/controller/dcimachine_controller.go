@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -30,7 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -58,7 +44,7 @@ type DCIMachineReconciler struct {
 	Log          logr.Logger
 
 	// interface for event recorder
-	Recorder record.EventRecorder
+	Recorder events.EventRecorder
 
 	// interval for requeue when waiting for ready of dependent resource
 	RequeueInterval time.Duration
@@ -70,24 +56,17 @@ type DCIMachineReconciler struct {
 // unique error for not found LogicalServer
 var errDCIMachineLogicalServerNotFound = errors.New("related LogicalServer not found")
 
-// event reasons
-const (
-	// warning event reasons
-	eventReasonDCIMachineWarningUnexpectedValue       = "UnexpectedValue"       // for unexpected values
-	eventReasonDCIMachineWarningFetchingFailed        = "FetchingFailed"        // for get error
-	eventReasonDCIMachineWarningFinalizingFailed      = "FinalizingFailed"      // for finalize error
-	eventReasonDCIMachineWarningClusterFetchingFailed = "ClusterFetchingFailed" // for get error of Cluster
-	eventReasonDCIMachineWarningOwnerFailed           = "OwnerFailed"           // for get error of Owner(Machine)
-	eventReasonDCIMachineWarningInitializingFailed    = "InitializingFailed"    // for error of initializing scope
-	eventReasonDCIMachineWarningUpdatingStatusFailed  = "UpdatingStatusFailed"  // for patch error of DCIMachine status
-	eventReasonDCIMachineWarningReconcileFailed       = "ReconcileFailed"       // for other reconcile error
+// dciMachineDoFinalizeResult represents the outcome of doFinalize.
+type dciMachineDoFinalizeResult int
 
-	// normal event reasons
-	eventReasonDCIMachineNormalCreatingLogicalServer  = "CreatingLogicalServer"  // for state of Creating
-	eventReasonDCIMachineNormalStateSettingProviderID = "StateSettingProviderID" // for state of SettingProviderID
-	eventReasonDCIMachineNormalStateProvisioned       = "StateProvisioned"       // for state of Provisioned
-	eventReasonDCIMachineNormalCardScalingOnFinalize  = "CardScalingOnFinalize"  // setup card scaling info on finalize
-	eventReasonDCIMachineNormalCompletedFinalize      = "CompletedFinalize"      // Completed finalize
+const (
+	// dciMachineDoFinalizeResultContinue means DCIMachine is not being deleted; normal reconciliation should proceed.
+	dciMachineDoFinalizeResultContinue dciMachineDoFinalizeResult = iota
+	// dciMachineDoFinalizeResultWaiting means DCIMachine is being deleted
+	// but waiting for a dependent resource (e.g. LogicalServer) to be deleted.
+	dciMachineDoFinalizeResultWaiting
+	// dciMachineDoFinalizeResultCompleted means DCIMachine is being deleted and finalization is done (or already was).
+	dciMachineDoFinalizeResultCompleted
 )
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=dcimachines,verbs=get;list;watch;create;update;patch;delete
@@ -96,7 +75,7 @@ const (
 // +kubebuilder:rbac:groups=example.com,resources=logicalservers,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=nodes,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch
-// +kubebuilder:rbac:groups=core,resources=events,verbs=create;update;patch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -120,33 +99,44 @@ func (r *DCIMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	} else if err != nil {
 		err = fmt.Errorf("failed to get dciMachine: %w", err)
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningFetchingFailed, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventReasonWarningFetchingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
 	if err := r.setupFinalizer(ctx, dciMachine); err != nil {
 		err = fmt.Errorf("failed to setup finalizer: %w", err)
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningFinalizingFailed, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventReasonWarningFinalizingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
 	// Execute　Finalizer logic
 	// Check if the DCIMachine is being deleted then finalize it.
-	if finalized, err := r.doFinalize(ctx, dciMachine); err != nil {
+	rsltFinalize, err := r.doFinalize(ctx, dciMachine)
+	if err != nil {
 		err = fmt.Errorf("failed to do finalize: %w", err)
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningFinalizingFailed, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventReasonWarningFinalizingFailed, eventActionReconciling,
+			err.Error())
 		return ctrl.Result{}, err
-	} else if finalized {
+	}
+	switch rsltFinalize {
+	case dciMachineDoFinalizeResultWaiting:
+		// Waiting for LogicalServer deletion to complete (not an error).
+		// Requeue will also be triggered by the LogicalServer watch.
+		// RequeueAfter serves as a fallback in case the rpm controller is temporarily stopped.
+		return ctrl.Result{RequeueAfter: r.RequeueInterval}, nil
+	case dciMachineDoFinalizeResultCompleted:
 		// If DCIMachine is being deleted, we should not proceed with reconciliation.
-		r.Recorder.Event(dciMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalCompletedFinalize, "Completed finalize")
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeNormal, eventReasonNormalCompletedFinalize, eventActionReconciling,
+			"Completed finalize")
 		return ctrl.Result{}, nil
-	} // else continue to reconcile
+	} // else dciMachineDoFinalizeResultContinue: continue to reconcile
 
 	// Fetch the machine resource
 	machine, err := util.GetOwnerMachine(ctx, r.Client, dciMachine.ObjectMeta)
 	if err != nil {
 		err = fmt.Errorf("failed to get ownerMachine: %w", err)
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningOwnerFailed, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventReasonWarningOwnerFailed, eventActionReconciling,
+			err.Error())
 		return ctrl.Result{}, err
 	}
 	if machine == nil {
@@ -158,7 +148,7 @@ func (r *DCIMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
 	if err != nil {
 		err = fmt.Errorf("failed to get ClusterCR: %w", err)
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningClusterFetchingFailed, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventReasonWarningClusterFetchingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 	if cluster == nil {
@@ -178,7 +168,7 @@ func (r *DCIMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: r.RequeueInterval}, nil
 	} else if err != nil {
 		err = fmt.Errorf("failed to get DCIClusterCR: %w", err)
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningFetchingFailed, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventReasonWarningFetchingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -193,7 +183,7 @@ func (r *DCIMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	})
 	if err != nil {
 		err = fmt.Errorf("failed to create machine scope: %w", err)
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningInitializingFailed, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventReasonWarningInitializingFailed, eventActionReconciling, err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -211,16 +201,17 @@ func (r *DCIMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	default:
 		// Fail safe: entering here means Status.State has an unexpected value, which should not occur in normal operation.
 		err = fmt.Errorf("invalid dcimachine.status.state(%s)", machineScope.DCIMachine.Status.State)
-		r.Recorder.Eventf(machineScope.DCIMachine, corev1.EventTypeWarning, eventReasonDCIMachineWarningUnexpectedValue, err.Error())
+		r.Recorder.Eventf(machineScope.DCIMachine, nil, corev1.EventTypeWarning, eventReasonWarningUnexpectedValue, eventActionReconciling,
+			err.Error())
 		return ctrl.Result{}, err
 	}
 
 	// patch dcimachine
-	eventWarningReason := eventReasonDCIMachineWarningReconcileFailed
+	eventWarningReason := eventReasonWarningReconcileFailed
 	if patchErr := machineScope.Close(ctx); patchErr != nil {
 		if err == nil {
 			err = patchErr
-			eventWarningReason = eventReasonDCIMachineWarningUpdatingStatusFailed
+			eventWarningReason = eventReasonWarningUpdatingStatusFailed
 		} else {
 			err = fmt.Errorf("%w: %w", patchErr, err)
 		}
@@ -228,7 +219,7 @@ func (r *DCIMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	if err != nil {
-		r.Recorder.Event(dciMachine, corev1.EventTypeWarning, eventWarningReason, err.Error())
+		r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeWarning, eventWarningReason, eventActionReconciling, err.Error())
 	}
 
 	return rslt, err
@@ -264,31 +255,39 @@ func (r *DCIMachineReconciler) setupFinalizer(ctx context.Context, dciMachine *c
 	return nil
 }
 
-// doFinalize cleanups related resources and remove finalizer if DCIMachine is being deleted
-// and returns whether the DCIMachine is being deleted or not.
+// doFinalize cleanups related resources and remove finalizer if DCIMachine is being deleted.
+// Returns dciMachineDoFinalizeResult indicating whether to continue reconciliation, wait, or stop.
 //
 //nolint:dupl // Similar logic is intentionally reused for clarity and maintainability across resources.
-func (r *DCIMachineReconciler) doFinalize(ctx context.Context, dciMachine *capdv1.DCIMachine) (bool, error) {
+func (r *DCIMachineReconciler) doFinalize(ctx context.Context, dciMachine *capdv1.DCIMachine) (dciMachineDoFinalizeResult, error) {
 	lastDCIMachine := dciMachine.DeepCopy()
 	// Check if the DCIMachine is being deleted.
 	if !dciMachine.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(dciMachine, capdv1.DCIMachineFinalizerName) {
 			// clean up resources before removing finalizer.
-			if err := r.cleanupOnFinalize(ctx, dciMachine); err != nil {
-				return true, fmt.Errorf("failed to clean up on finalize: %w", err)
+			waiting, err := r.cleanupOnFinalize(ctx, dciMachine)
+			if err != nil {
+				return dciMachineDoFinalizeResultCompleted, fmt.Errorf("failed to clean up on finalize: %w", err)
+			}
+			if waiting {
+				// LogicalServer deletion in progress; requeue will be triggered by the LogicalServer watch.
+				return dciMachineDoFinalizeResultWaiting, nil
 			}
 			controllerutil.RemoveFinalizer(dciMachine, capdv1.DCIMachineFinalizerName)
 			if err := r.Patch(ctx, dciMachine, client.MergeFrom(lastDCIMachine)); err != nil {
-				return true, fmt.Errorf("failed to remove finalizer: %w", err)
+				return dciMachineDoFinalizeResultCompleted, fmt.Errorf("failed to remove finalizer: %w", err)
 			}
 		}
-		return true, nil
+		return dciMachineDoFinalizeResultCompleted, nil
 	}
-	return false, nil
+	return dciMachineDoFinalizeResultContinue, nil
 }
 
 // clean up related resources when finalizing DCIMachine.
-func (r *DCIMachineReconciler) cleanupOnFinalize(ctx context.Context, dciMachine *capdv1.DCIMachine) error {
+// Returns: (waiting, err)
+//   - waiting: true if still waiting for LogicalServer to be fully deleted (not an error)
+//   - err: non-nil only for unexpected errors
+func (r *DCIMachineReconciler) cleanupOnFinalize(ctx context.Context, dciMachine *capdv1.DCIMachine) (bool, error) {
 	log := logf.FromContext(ctx)
 	// delete LogicalServer resource
 	// Limitation: For rare cases such as when Ref is empty
@@ -298,9 +297,9 @@ func (r *DCIMachineReconciler) cleanupOnFinalize(ctx context.Context, dciMachine
 	logicalServer, err := r.getRelatedLogicalServer(ctx, dciMachine)
 	if errors.Is(err, errDCIMachineLogicalServerNotFound) {
 		// nothing to do
-		return nil
+		return false, nil
 	} else if err != nil {
-		return fmt.Errorf("failed to get related LogicalServer: %w", err)
+		return false, fmt.Errorf("failed to get related LogicalServer: %w", err)
 	}
 
 	// when card scaling annotation exists, do finalizer process for card scaling
@@ -310,25 +309,32 @@ func (r *DCIMachineReconciler) cleanupOnFinalize(ctx context.Context, dciMachine
 			log.Info("Start to do finalizer process for card scaling before deleting LogicalServer",
 				"name", logicalServer.Name, "namespace", logicalServer.Namespace)
 			if err := r.doCardScalingPreFinalize(ctx, log, cardScalingInfo, logicalServer); err != nil {
-				return err
+				return false, err
 			}
 			// event driven : execute card scaling on finalize
-			r.Recorder.Eventf(dciMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalCardScalingOnFinalize,
+			r.Recorder.Eventf(dciMachine, nil, corev1.EventTypeNormal, eventReasonNormalCardScalingOnFinalize, eventActionReconciling,
 				"DCIMachine state finalize. Successfully pre-process for Card scaling to logicalServer(%s) in Namespace(%s).",
 				dciMachine.Status.LogicalServerRef.Name, dciMachine.Status.LogicalServerRef.Namespace)
-			return nil
+			return false, nil
 		}
+	}
+
+	if !logicalServer.DeletionTimestamp.IsZero() {
+		// LogicalServer deletion already requested, waiting for it to complete
+		log.Info("Waiting for LogicalServer to be deleted", "name", logicalServer.Name, "namespace", logicalServer.Namespace)
+		return true, nil
 	}
 
 	if err := r.Delete(ctx, logicalServer); apierrors.IsNotFound(err) {
 		log.Info("failsafe: expired LogicalServer is already deleted")
-		return nil
+		return false, nil
 	} else if err != nil {
-		return fmt.Errorf("failed to delete expired LogicalServer: %w", err)
+		return false, fmt.Errorf("failed to delete expired LogicalServer: %w", err)
 	}
 
-	log.Info("LogicalServer is deleted successfully")
-	return nil
+	log.Info("LogicalServer deletion requested, waiting for it to be deleted", "name", logicalServer.Name,
+		"namespace", logicalServer.Namespace)
+	return true, nil
 }
 
 // sub task for card scaling on finalize
@@ -571,7 +577,7 @@ func (r *DCIMachineReconciler) updateConsumingLogicalServer(
 	// success case
 	log.Info("End Successfully fetched consuming LogicalServer.")
 	// event driven : wait for update of LogicalServer status
-	r.Recorder.Eventf(machineScope.DCIMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalCreatingLogicalServer,
+	r.Recorder.Eventf(machineScope.DCIMachine, nil, corev1.EventTypeNormal, eventReasonNormalCreatingLogicalServer, eventActionReconciling,
 		"DCIMachine state changed to %s. Successfully fetch consuming LogicalServer(%s) in workload cluster(%s).",
 		machineScope.DCIMachine.Status.State, machineScope.DCIMachine.Status.LogicalServerRef.Name, machineScope.Cluster.Name)
 
@@ -656,7 +662,7 @@ func (r *DCIMachineReconciler) updateCardScalingLogicalServer(
 	// success case
 	log.Info("End Successfully reused LogicalServer for card scaling.")
 	// event driven : wait for update of LogicalServer status
-	r.Recorder.Eventf(machineScope.DCIMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalCreatingLogicalServer,
+	r.Recorder.Eventf(machineScope.DCIMachine, nil, corev1.EventTypeNormal, eventReasonNormalCreatingLogicalServer, eventActionReconciling,
 		"DCIMachine state changed to %s. Successfully reused logicalServer(%s) for card scaling in workload cluster(%s).",
 		machineScope.DCIMachine.Status.State, machineScope.DCIMachine.Status.LogicalServerRef.Name, machineScope.Cluster.Name)
 	// return success case
@@ -908,7 +914,7 @@ func (r *DCIMachineReconciler) updateSpareLogicalServer(
 	// success case
 	log.Info("End Successfully reused LogicalServer for spare node.")
 	// event driven : wait for update of LogicalServer status
-	r.Recorder.Eventf(machineScope.DCIMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalCreatingLogicalServer,
+	r.Recorder.Eventf(machineScope.DCIMachine, nil, corev1.EventTypeNormal, eventReasonNormalCreatingLogicalServer, eventActionReconciling,
 		"DCIMachine state changed to %s. Successfully reused logicalServer(%s) for spare node in workload cluster(%s).",
 		machineScope.DCIMachine.Status.State, machineScope.DCIMachine.Status.LogicalServerRef.Name, machineScope.Cluster.Name)
 	// return success case
@@ -1229,7 +1235,7 @@ func (r *DCIMachineReconciler) createLogicalServer(
 	machineScope.DCIMachine.Status.State = capdv1.DCIMachineStatusStateCreating
 	log.Info("End Successfully created LogicalServer.")
 	// event driven : wait for update of LogicalServer status
-	r.Recorder.Eventf(machineScope.DCIMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalCreatingLogicalServer,
+	r.Recorder.Eventf(machineScope.DCIMachine, nil, corev1.EventTypeNormal, eventReasonNormalCreatingLogicalServer, eventActionReconciling,
 		"DCIMachine state changed to %s. Successfully created logicalServer(%s) in workload cluster(%s).",
 		machineScope.DCIMachine.Status.State, machineScope.DCIMachine.Status.LogicalServerRef.Name, machineScope.Cluster.Name)
 
@@ -1337,7 +1343,7 @@ func (r *DCIMachineReconciler) reconcileCheckLogicalServerRdy(ctx context.Contex
 	machineScope.DCIMachine.Status.Initialization.Provisioned = ptr.To(true)
 	machineScope.DCIMachine.Status.State = capdv1.DCIMachineStatusStateSettingProviderID
 
-	r.Recorder.Eventf(machineScope.DCIMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalStateSettingProviderID,
+	r.Recorder.Eventf(machineScope.DCIMachine, nil, corev1.EventTypeNormal, eventReasonNormalStateSettingProviderID, eventActionReconciling,
 		"DCIMachine state changed to %s. Successfully checked logicalServer(%s,%s) provisioned into the Node(%s) in workload cluster(%s).",
 		machineScope.DCIMachine.Status.State,
 		logicalServer.Name, *logicalServer.Status.HostName, hostName, machineScope.Cluster.Name)
@@ -1425,7 +1431,7 @@ func (r *DCIMachineReconciler) reconcileSetProviderID(ctx context.Context, machi
 
 	log.Info("End Setting ProviderID successfully.")
 	machineScope.DCIMachine.Status.State = capdv1.DCIMachineStatusStateProvisioned
-	r.Recorder.Eventf(machineScope.DCIMachine, corev1.EventTypeNormal, eventReasonDCIMachineNormalStateProvisioned,
+	r.Recorder.Eventf(machineScope.DCIMachine, nil, corev1.EventTypeNormal, eventReasonNormalStateProvisioned, eventActionReconciling,
 		"DCIMachine state changed to %s. Successfully set ProviderID(%s) into the Node(%s) in workload cluster(%s).",
 		machineScope.DCIMachine.Status.State,
 		dciMachineProviderID, hostName, machineScope.Cluster.Name)

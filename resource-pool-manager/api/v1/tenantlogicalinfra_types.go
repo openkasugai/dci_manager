@@ -1,22 +1,9 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package v1
 
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	runtime "k8s.io/apimachinery/pkg/runtime"
 )
 
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
@@ -102,30 +89,20 @@ type TenantLogicalInfraStatus struct {
 // LogicalNetworkSpec defines the desired state of LogicalNetwork for each network type.
 type LogicalNetworkStatus struct {
 	// Host is the status of the Host Network created.
-	// +kubebuilder:validation:Required
-	Host NetworkStatus `json:"host"`
+	// +kubebuilder:validation:Optional
+	Host *NetworkSpec `json:"host,omitempty"`
 
 	// CNI is the status of the CNI Network created.
-	// +kubebuilder:validation:Required
-	CNI NetworkStatus `json:"cni"`
+	// +kubebuilder:validation:Optional
+	CNI *NetworkSpec `json:"cni,omitempty"`
 
 	// Manager is the status of the Manager Network created.
-	// +kubebuilder:validation:Required
-	Manager NetworkStatus `json:"manager"`
+	// +kubebuilder:validation:Optional
+	Manager *NetworkSpec `json:"manager,omitempty"`
 
 	// AppData is the status of the application data network for user created.
-	// +kubebuilder:validation:Required
-	AppData NetworkStatus `json:"appData"`
-}
-
-type NetworkStatus struct {
-	// CidrBlock is the CIDR block of the network.
-	// +kubebuilder:validation:Required
-	CidrBlock string `json:"cidrBlock"`
-
-	// VlanID is the VLAN ID of the network.
-	// +kubebuilder:validation:Required
-	VlanID int32 `json:"vlanID"`
+	// +kubebuilder:validation:Optional
+	AppData *NetworkSpec `json:"appData,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -176,5 +153,8 @@ const TenantLogicalInfraFinalizerName = "tenantlogicalinfra.example.com/finalize
 
 //nolint:gochecknoinits // automatically generated code
 func init() {
-	SchemeBuilder.Register(&TenantLogicalInfra{}, &TenantLogicalInfraList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(SchemeGroupVersion, &TenantLogicalInfra{}, &TenantLogicalInfraList{})
+		return nil
+	})
 }

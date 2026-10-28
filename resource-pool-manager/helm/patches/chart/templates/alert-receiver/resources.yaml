@@ -1,0 +1,164 @@
+{{- if .Values.alertReceiver.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: resource-pool-manager
+    app.kubernetes.io/version: "{{ .Chart.AppVersion }}"
+    helm.sh/chart: "{{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}"
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: {{ .Values.alertReceiver.serviceAccountName }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: resource-pool-manager
+    app.kubernetes.io/version: "{{ .Chart.AppVersion }}"
+    helm.sh/chart: "{{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}"
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: alert-receiver-role
+rules:
+  - apiGroups:
+      - example.com
+    resources:
+      - machinealerts
+      - devicealerts
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - example.com
+    resources:
+      - machinealerts/status
+      - devicealerts/status
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    verbs:
+      - get
+  - apiGroups:
+      - example.com
+    resources:
+      - logicalservers
+    verbs:
+      - get
+      - list
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: resource-pool-manager
+    app.kubernetes.io/version: "{{ .Chart.AppVersion }}"
+    helm.sh/chart: "{{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}"
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: alert-receiver-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: alert-receiver-role
+subjects:
+  - kind: ServiceAccount
+    name: '{{ .Values.alertReceiver.serviceAccountName }}'
+    namespace: '{{ .Release.Namespace }}'
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: resource-pool-manager
+    app.kubernetes.io/version: "{{ .Chart.AppVersion }}"
+    helm.sh/chart: "{{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}"
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: resource-pool-manager-alert-receiver-service
+  namespace: {{ .Release.Namespace }}
+spec:
+  ports:
+    - port: 8080
+      protocol: TCP
+      targetPort: 8080
+  selector:
+    control-plane: alert-receiver
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: resource-pool-manager
+    control-plane: alert-receiver
+    app.kubernetes.io/version: "{{ .Chart.AppVersion }}"
+    helm.sh/chart: "{{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}"
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: {{ include "resource-pool-manager.resourceName" (dict "suffix" "alert-receiver" "context" $) }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ .Values.alertReceiver.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: resource-pool-manager
+      control-plane: alert-receiver
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: alert-receiver
+      labels:
+        app.kubernetes.io/name: resource-pool-manager
+        control-plane: alert-receiver
+        app.kubernetes.io/managed-by: {{ .Release.Service }}
+        app.kubernetes.io/version: "{{ .Chart.AppVersion }}"
+        helm.sh/chart: "{{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}"
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      containers:
+        - args:
+            {{- range .Values.alertReceiver.container.args }}
+            - {{ . }}
+            {{- end }}
+          command:
+            - /alert-receiver
+          env:
+            {{- range $key, $value := .Values.alertReceiver.container.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          image: '{{ .Values.alertReceiver.container.image.repository }}:{{ .Values.alertReceiver.container.image.tag }}'
+          livenessProbe:
+            {{- toYaml .Values.alertReceiver.container.livenessProbe | nindent 12 }}
+          name: alert-receiver
+          ports:
+            - containerPort: 8080
+              name: alert-receiver
+              protocol: TCP
+          readinessProbe:
+            {{- toYaml .Values.alertReceiver.container.readinessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.alertReceiver.container.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.alertReceiver.container.securityContext | nindent 12 }}
+          volumeMounts: []
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      securityContext:
+        {{- toYaml .Values.alertReceiver.securityContext | nindent 8 }}
+      serviceAccountName: '{{ .Values.alertReceiver.serviceAccountName }}'
+      terminationGracePeriodSeconds: {{ .Values.alertReceiver.terminationGracePeriodSeconds }}
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      volumes: []
+{{- end -}}

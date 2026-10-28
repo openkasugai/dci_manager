@@ -70,7 +70,6 @@ customConfig:
         - kubernetes_logs
       labels:
         job: "kubernetes_logs"
-        pod: '{{`{{ kubernetes.pod_name }}`}}'
         namespace: '{{`{{ kubernetes.pod_namespace }}`}}'
         container: '{{`{{ kubernetes.container_name }}`}}'
         node: '{{`{{ kubernetes.pod_node_name }}`}}'

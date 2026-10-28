@@ -133,6 +133,7 @@ spec:
       securityContext:
         fsGroup: 1000
         runAsUser: 1000
+      versionCheckDisabled: true
       config:
         logLevel: "debug,info"
         # IMPORTANT: This value cannot be changed, once it's set.
@@ -631,8 +632,8 @@ spec:
         ports:
           cql: 9042
         num_tokens: 4
-        max_heap_size: 512M
-        heap_new_size: 128M
+        max_heap_size: 1024M
+        heap_new_size: 256M
         seed_size: 2
         endpoint_snitch: GossipingPropertyFileSnitch
         dc_name: "DC1"

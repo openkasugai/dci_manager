@@ -15,7 +15,7 @@ data:
         image: nvidia-k8s-ipam
         imagePullSecrets: []
         repository: nvcr.io/nvidia/mellanox
-        version: network-operator-v25.7.0
+        version: network-operator-v26.4.1
       ofedDriver:
         forcePrecompiled: false
         image: doca-driver
@@ -42,30 +42,9 @@ data:
           maxParallelUpgrades: 1
           safeLoad: false
         version: doca3.1.0-25.07-0.9.7.0-0
-      rdmaSharedDevicePlugin:
-        config: |
-          {
-            "configList": [
-              {
-                "resourceName": "rdma_shared_device",
-                "rdmaHcaMax": 63,
-                "selectors": {
-                  "vendors": ["15b3"],
-                  "deviceIDs": [],
-                  "drivers": [],
-                  "ifNames": [],
-                  "linkTypes": []
-                }
-              }
-            ]
-          }
-        image: k8s-rdma-shared-dev-plugin
-        imagePullSecrets: []
-        repository: nvcr.io/nvidia/mellanox
-        version: network-operator-v25.7.0
       secondaryNetwork:
         multus:
           image: multus-cni
           imagePullSecrets: []
           repository: nvcr.io/nvidia/mellanox
-          version: network-operator-v25.7.0
+          version: network-operator-v26.4.1

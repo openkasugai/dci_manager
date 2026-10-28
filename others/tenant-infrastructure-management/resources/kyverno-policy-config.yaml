@@ -42,7 +42,7 @@ data:
               - nfs-subdir-external-provisioner
               - nginx-gateway
               - npd
-              - nvidia-dra-driver-gpu
+              - dra-driver-nvidia-gpu
               - nvidia-network-operator
               - policy-reporter
               - prometheus
@@ -53,6 +53,7 @@ data:
               - velero
               - watch-gpu-status
               - scale-controller-system
+              - inject-proxy-settings
         validate:
           message: "Running with privileged escalation is disallowed. The field spec.containers[*].securityContext.privileged must be unset or false."
           pattern:
@@ -104,7 +105,7 @@ data:
               - nfs-subdir-external-provisioner
               - nginx-gateway
               - npd
-              - nvidia-dra-driver-gpu
+              - dra-driver-nvidia-gpu
               - nvidia-network-operator
               - policy-reporter
               - prometheus
@@ -115,12 +116,22 @@ data:
               - velero
               - watch-gpu-status
               - scale-controller-system
+              - inject-proxy-settings
         validate:
-          message: "HostPath volumes are disallowed. Consider using persistent volumes instead."
-          pattern:
-            spec:
-              =(volumes):
-                - X(hostPath): "null"
+          message: "HostPath volumes are disallowed except /etc/dnf/dnf.conf."
+          foreach:
+            - list: "request.object.spec.volumes[]"
+              preconditions:
+                all:
+                  - key: "{{ element.hostPath.path || '' }}"
+                    operator: NotEquals
+                    value: ""
+              deny:
+                conditions:
+                  all:
+                    - key: "{{ element.hostPath.path }}"
+                      operator: NotEquals
+                      value: "/etc/dnf/dnf.conf"
     ---
     apiVersion: kyverno.io/v1
     kind: ClusterPolicy
@@ -159,7 +170,7 @@ data:
               - nfs-subdir-external-provisioner
               - nginx-gateway
               - npd
-              - nvidia-dra-driver-gpu
+              - dra-driver-nvidia-gpu
               - nvidia-network-operator
               - policy-reporter
               - prometheus
@@ -170,6 +181,7 @@ data:
               - velero
               - watch-gpu-status
               - scale-controller-system
+              - inject-proxy-settings
         validate:
           message: "CPU and memory resource requests and limits are required."
           pattern:

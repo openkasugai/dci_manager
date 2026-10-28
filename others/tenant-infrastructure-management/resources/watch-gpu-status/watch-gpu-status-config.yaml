@@ -56,7 +56,7 @@ data:
     
           initContainers:
             - name: set-mig-config-once
-              image: docker.io/alpine/k8s:1.34.1
+              image: docker.io/alpine/k8s:1.36.2
               imagePullPolicy: IfNotPresent
               env:
                 - name: NODE_NAME
@@ -124,8 +124,8 @@ data:
         
         NAMESPACE=gpu-operator
         CM_NAME=cuda-validator-state
-        DRA_NAMESPACE=nvidia-dra-driver-gpu
-        DRA_DS=nvidia-dra-driver-gpu-kubelet-plugin
+        DRA_NAMESPACE=dra-driver-nvidia-gpu
+        DRA_DS=dra-driver-nvidia-gpu-kubelet-plugin
 
         log() {
           level="$1"; shift
@@ -165,6 +165,15 @@ data:
                 | from_entries
               end
           ')
+
+          RET=$?
+
+          # skip if getting pod failed
+          if [ $RET -ne 0 ]; then
+            log WARN "failed to get cuda-validator pods. DRA daemonset restart is skipped."
+            sleep 30
+            continue
+          fi
           
           # skip if CURRENT is empty data
           if [ -z "$CURRENT" ] || [ "$CURRENT" = "null" ] || [ "$CURRENT" = "{}" ]; then
@@ -173,27 +182,82 @@ data:
             continue
           fi
         
-          # Get ConfigMap (If not, initialize)
-          CM=$(kubectl get cm $CM_NAME -n $NAMESPACE -o json 2>/dev/null | jq -r '.data.state // "{}"')
-        
-          if [ "$CM" == "" ]; then
-            CM="{}"
+          log INFO "cuda-validator state: $CURRENT"
+
+          # Get ConfigMap Json
+          CM_JSON=$(kubectl get cm "$CM_NAME" -n "$NAMESPACE" -o json 2>&1)
+          
+          RET=$?
+          
+          # Getting ConfigMap failed
+          if [ $RET -ne 0 ]; then
+            
+            # if cuda-validator-state 
+            echo "${CM_JSON}" | grep -q "NotFound"
+
+            if [ $? -eq 0 ]; then
+              # Initialize Configmap
+              CM="{}"
+            else 
+              log WARN "failed to get ConfigMap $CM_NAME. DRA daemonset restart is skipped."
+              sleep 30
+              continue
+            fi
+          else
+            # Get ConfigMap (If not, initialize)
+            CM=$(echo "$CM_JSON" | jq -r '.data.state // "{}"')
           fi
+
+          log INFO "ConfigMap state: $CM"
         
           # check update
           if [ "$CURRENT" != "$CM" ]; then
-            log INFO "cuda-validator finishedAt update"
+            log INFO "cuda-validator finishedAt update."
         
-            log INFO "$CURRENT"
-        
+            retry=0
+
+            while [ $retry -lt 5 ]; do
+
+              # Restart DRA DaemonSet
+              kubectl rollout restart daemonset -n $DRA_NAMESPACE $DRA_DS
+
+              RET=$?
+
+              if [ $RET -eq 0 ]; then
+                log INFO "DRA daemonset restart done."
+                break
+              fi
+
+              retry=`expr $retry + 1`
+
+              log WARN "rollout restart failed (${retry}/5)"
+
+              sleep 10
+            done
+
+            if [ $RET -ne 0 ]; then
+              log WARN "failed to restart DRA daemonset"
+              sleep 30
+              continue
+            fi
+
             # ConfigMap update
             kubectl create configmap $CM_NAME \
               -n $NAMESPACE \
               --from-literal=state="$CURRENT" \
               -o yaml --dry-run=client | kubectl apply -f -
-        
-            # Restart DRA DaemonSet
-            kubectl rollout restart daemonset -n $DRA_NAMESPACE $DRA_DS
+            
+            RET=$?
+            
+            if [ $RET -ne 0 ]; then
+              log WARN "failed to update ConfigMap"
+              sleep 30
+              continue
+            else
+              log INFO "ConfigMap update done."
+            fi
+          else
+            log INFO "No difference in finishedAt for cuda-validator. DRA daemonset restart is skipped."
           fi
         
           sleep 30
@@ -216,7 +280,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: watch-gpu-status-container
-            image: docker.io/alpine/k8s:1.34.1
+            image: docker.io/alpine/k8s:1.36.2
             command: ["/script/watch_gpu_status.sh"]
             volumeMounts:
               - name: script-volume

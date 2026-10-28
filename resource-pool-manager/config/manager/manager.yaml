@@ -23,7 +23,17 @@ data:
         name: database-cluster-app
         namespace: database
     infrastructures:
-      - location: dc1
+      - name: phy1
+        maas:
+          host: physical-infrastructure-maas-service.default.svc.cluster.local
+          port: 82
+        nw:
+          host: physical-infrastructure-network-service.default.svc.cluster.local
+          port: 81
+        cdi:
+          host: physical-infrastructure-cdi-service.default.svc.cluster.local
+          port: 80
+      - name: phy2
         maas:
           host: physical-infrastructure-maas-service.default.svc.cluster.local
           port: 82
@@ -103,7 +113,10 @@ spec:
           - --health-probe-bind-address=:8081
           - --config-name=resource-pool-manager-config
           - --config-namespace=resource-pool-manager-system
-        image: controller:latest
+          - --ttl-seconds-after-completed=3600
+          - --grpc-tls=true
+          - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
+        image: localhost/resource-pool-manager:0.4.20
         name: manager
         ports: []
         securityContext:
@@ -132,7 +145,31 @@ spec:
           requests:
             cpu: 10m
             memory: 64Mi
-        volumeMounts: []
-      volumes: []
+        volumeMounts:
+        - mountPath: /tmp/grpc-client-tls
+          name: grpc-tls
+          readOnly: true
+        - mountPath: /tmp/k8s-metrics-server/metrics-certs
+          name: metrics-certs
+          readOnly: true
+        - mountPath: /tmp/k8s-webhook-server/serving-certs
+          name: webhook-cert
+          readOnly: true
+      volumes:
+      - name: grpc-tls
+        secret:
+          secretName: grpc-client-tls
+      - name: metrics-certs
+        secret:
+          secretName: metrics-server-cert
+      - name: webhook-cert
+        secret:
+          secretName: webhook-server-cert
       serviceAccountName: controller-manager
       terminationGracePeriodSeconds: 10
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule

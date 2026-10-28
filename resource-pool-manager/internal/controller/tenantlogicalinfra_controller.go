@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -27,7 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -43,7 +29,7 @@ import (
 type TenantLogicalInfraReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
-	Recorder record.EventRecorder
+	Recorder events.EventRecorder
 
 	// query instance for DB access created at SetupWithManager
 	query *query.Query
@@ -67,7 +53,7 @@ const (
 // +kubebuilder:rbac:groups=example.com,resources=tenantlogicalinfras/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=example.com,resources=tenantlogicalinfras/finalizers,verbs=update
 
-// +kubebuilder:rbac:groups=core,resources=events,verbs=create;update;patch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -85,7 +71,7 @@ func (r *TenantLogicalInfraReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, nil // already deleted
 	} else if err != nil {
 		err = fmt.Errorf("failed to fetch TenantLogicalInfra: %w", err)
-		r.Recorder.Event(tli, corev1.EventTypeWarning, eventReasonTliFetchingFailed, err.Error())
+		r.Recorder.Eventf(tli, nil, corev1.EventTypeWarning, eventReasonTliFetchingFailed, "Reconciling", err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -95,7 +81,7 @@ func (r *TenantLogicalInfraReconciler) Reconcile(ctx context.Context, req ctrl.R
 			rslt, err := r.doFinalize(ctx, tli)
 			if err != nil {
 				err = fmt.Errorf("failed to finalize TenantLogicalInfra: %w", err)
-				r.Recorder.Event(tli, corev1.EventTypeWarning, eventReasonTliFinalizingFailed, err.Error())
+				r.Recorder.Eventf(tli, nil, corev1.EventTypeWarning, eventReasonTliFinalizingFailed, "Reconciling", err.Error())
 			}
 			return rslt, err
 		}
@@ -105,7 +91,7 @@ func (r *TenantLogicalInfraReconciler) Reconcile(ctx context.Context, req ctrl.R
 	// initialize TenantLogicalInfra resource
 	if err := r.doInitialize(ctx, tli); err != nil {
 		err = fmt.Errorf("failed to initialize TenantLogicalInfra: %w", err)
-		r.Recorder.Event(tli, corev1.EventTypeWarning, eventReasonTliFetchingFailed, err.Error())
+		r.Recorder.Eventf(tli, nil, corev1.EventTypeWarning, eventReasonTliFetchingFailed, "Reconciling", err.Error())
 		return ctrl.Result{}, err
 	}
 
@@ -119,7 +105,7 @@ func (r *TenantLogicalInfraReconciler) Reconcile(ctx context.Context, req ctrl.R
 		rslt, err = r.reconcileCreate(ctx, tli)
 		if err != nil {
 			err = fmt.Errorf("failed to create TenantLogicalInfra: %w", err)
-			r.Recorder.Event(tli, corev1.EventTypeWarning, eventReasonTliCreatingFailed, err.Error())
+			r.Recorder.Eventf(tli, nil, corev1.EventTypeWarning, eventReasonTliCreatingFailed, "Reconciling", err.Error())
 		}
 
 	case rpmv1.TenantLogicalInfraStateProvisioned:
@@ -128,14 +114,14 @@ func (r *TenantLogicalInfraReconciler) Reconcile(ctx context.Context, req ctrl.R
 	default:
 		// this case is only for fail safe
 		err = fmt.Errorf("invalid state(%v) for TenantLogicalInfra", tli.Status.State)
-		r.Recorder.Event(tli, corev1.EventTypeWarning, eventReasonTliInvalidState, err.Error())
+		r.Recorder.Eventf(tli, nil, corev1.EventTypeWarning, eventReasonTliInvalidState, "Reconciling", err.Error())
 		return ctrl.Result{}, err
 	}
 
 	// update tenantLogicalInfra status
 	if patchErr := r.Status().Patch(ctx, tli, client.MergeFrom(lastTli)); patchErr != nil {
 		patchErr = fmt.Errorf("failed to patch TenantLogicalInfra status: %w", patchErr)
-		r.Recorder.Event(tli, corev1.EventTypeWarning, eventReasonTliUpdatingStatusFailed, patchErr.Error())
+		r.Recorder.Eventf(tli, nil, corev1.EventTypeWarning, eventReasonTliUpdatingStatusFailed, "Reconciling", patchErr.Error())
 		if err == nil {
 			err = patchErr
 		} else {
@@ -237,10 +223,12 @@ func (r *TenantLogicalInfraReconciler) reconcileCreate(ctx context.Context, tli 
 		return ctrl.Result{}, errors.New("expected TenantLogicalInfra spec to match inserted record, but mismatch occurred")
 	}
 
+	// copy logicalNetwork from spec to status for TenantLogicalInfra
+	tli.Status.LogicalNetwork = convertLogicalNetworkSpecToLogicalNetworkStatus(tli.Spec.LogicalNetwork)
 	// update status.state for TenantLogicalInfra
 	tli.Status.State = rpmv1.TenantLogicalInfraStateProvisioned
 	log.Info("Succeed to provision TenantLogicalInfra resource")
-	r.Recorder.Eventf(tli, corev1.EventTypeNormal, eventReasonTliCreatingCompleted,
+	r.Recorder.Eventf(tli, nil, corev1.EventTypeNormal, eventReasonTliCreatingCompleted, "Reconciling",
 		"succeed to provision TenantLogicalInfra %s/%s", tli.Namespace, tli.Name)
 
 	return ctrl.Result{}, nil
@@ -270,6 +258,19 @@ func generateLogicalNetworkAssignExpr(attrs []field.AssignExpr, nwSpec *rpmv1.Ne
 		}
 	}
 	return attrs
+}
+
+// convertLogicalNetworkSpecToLogicalNetworkStatus is a function to convert LogicalNetwork spec to LogicalNetwork status.
+func convertLogicalNetworkSpecToLogicalNetworkStatus(targetLogicalNetwork *rpmv1.LogicalNetworkSpec) *rpmv1.LogicalNetworkStatus {
+	if targetLogicalNetwork == nil {
+		return nil
+	}
+	return &rpmv1.LogicalNetworkStatus{
+		Host:    targetLogicalNetwork.Host.DeepCopy(),
+		CNI:     targetLogicalNetwork.CNI.DeepCopy(),
+		Manager: targetLogicalNetwork.Manager.DeepCopy(),
+		AppData: targetLogicalNetwork.AppData.DeepCopy(),
+	}
 }
 
 // isExpectedIPAddressRange is a function to check if IPAddressRange matches the expected values.
@@ -413,7 +414,7 @@ func (r *TenantLogicalInfraReconciler) doFinalize(ctx context.Context, tli *rpmv
 	}
 
 	log.Info("Succeed to finalize TenantLogicalInfra resource")
-	r.Recorder.Eventf(tli, corev1.EventTypeNormal, eventReasonTliFinalizingCompleted,
+	r.Recorder.Eventf(tli, nil, corev1.EventTypeNormal, eventReasonTliFinalizingCompleted, "Reconciling",
 		"succeed to finalize TenantLogicalInfra %s/%s", tli.Namespace, tli.Name)
 	return ctrl.Result{}, nil
 }

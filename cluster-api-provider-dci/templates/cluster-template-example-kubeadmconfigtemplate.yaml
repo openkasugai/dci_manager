@@ -1,0 +1,115 @@
+# KubeadmConfigTemplate
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: "${CLUSTER_NAME}-worker"
+spec:
+  template:
+    spec:
+      files:
+      - content: |
+          -D
+          -b 16384
+          --backlog_wait_time 60000
+          -f 1
+
+          -a always,exit -F arch=b64 -S execve -F exe=/usr/sbin/sshd -F auid>=1000 -F auid!=-1 -k ssh_exec
+
+          -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/sudo -F euid=0 -k sudo_exec
+          -a always,exit -F arch=b64 -S execve -F exe=/usr/bin/su -F euid=0 -k su_exec
+
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/passwd -k passwd_changes
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/shadow -k shadow_changes
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/group -k group_changes
+
+          -a always,exit -F arch=b64 -S setuid,setgid,setresuid,setresgid,setfsuid,setfsgid -F auid>=1000 -F auid!=-1 -k priv_change
+
+          -a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k root_cmd
+
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers -k sudo
+          -a always,exit -F arch=b64 -S open -F perm=wa -F path=/etc/sudoers.d -k sudo
+
+          -a always,exit -F arch=b64 -S init_module,delete_module -k kernel_module 
+
+          -a never,exclude -F msgtype=AVC
+          -a never,exclude -F msgtype=USER_AVC
+        owner: root:root
+        path: /etc/audit/rules.d/custom-audit.rules
+      joinConfiguration:
+        nodeRegistration:
+          criSocket: /var/run/crio/crio.sock
+          kubeletExtraArgs:
+          - name: eviction-hard
+            value: nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%
+      ntp:
+        enabled: true
+        servers:
+          - ${NTP_SERVER}
+      preKubeadmCommands:
+      - echo -e "nameserver ${NAMESERVER:-10.12.255.254}\nsearch maas" > /etc/resolv.conf
+      - sed -i '/^proxy=/d' /etc/yum.conf
+      - sed -i '/^proxy=/d' /etc/dnf/dnf.conf
+      - rhc connect --activation-key=${RHC_ACTIVATION_KEY} --organization=${RHC_ORGANIZATION}
+      - dnf install -y wget
+      - wget https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -O /usr/bin/yq && chmod +x /usr/bin/yq
+      - swapoff -a
+      - sed -i '/swap/ s/^/#/' /etc/fstab
+      - dnf install -y git
+      - export KUBERNETES_REPO_VERSION=${KUBERNETES_REPO_VERSION:-v1.34}
+      - export KUBELET_BINARIES_VERSION=${KUBELET_BINARIES_VERSION:-1.34.2-150500.1.1}
+      - export KUBEADM_BINARIES_VERSION=${KUBEADM_BINARIES_VERSION:-1.34.2-150500.1.1}
+      - export KUBECTL_BINARIES_VERSION=${KUBECTL_BINARIES_VERSION:-1.34.2-150500.1.1}
+      - echo [kubernetes] >> /etc/yum.repos.d/kubernetes.repo
+      - echo name=Kubernetes >> /etc/yum.repos.d/kubernetes.repo
+      - echo baseurl=https://pkgs.k8s.io/core:/stable:/$KUBERNETES_REPO_VERSION/rpm/ >> /etc/yum.repos.d/kubernetes.repo
+      - echo enabled=1 >> /etc/yum.repos.d/kubernetes.repo
+      - echo gpgcheck=1 >> /etc/yum.repos.d/kubernetes.repo
+      - echo gpgkey=https://pkgs.k8s.io/core:/stable:/$KUBERNETES_REPO_VERSION/rpm/repodata/repomd.xml.key >> /etc/yum.repos.d/kubernetes.repo
+      - dnf install -y kubelet-$KUBELET_BINARIES_VERSION.x86_64 kubeadm-$KUBEADM_BINARIES_VERSION.x86_64 kubectl-$KUBECTL_BINARIES_VERSION.x86_64
+      - export NODE_IP=$(ip a | grep 'inet ' | awk '{print $2}' | cut -d'/' -f1 | grep '^192.168.10.' | head -n 1)
+      - yq -i '.nodeRegistration.kubeletExtraArgs += {"name":"node-ip","value":"${NODE_IP}"}' /run/kubeadm/kubeadm-join-config.yaml
+      - cat /run/kubeadm/kubeadm-join-config.yaml | envsubst | tee /run/kubeadm/kubeadm-join-config.yaml
+      - systemctl enable kubelet
+      - systemctl start  kubelet
+      - modprobe overlay
+      - modprobe br_netfilter
+      - echo Overlay >> /etc/modules-load.d/kubernetes.conf
+      - echo br_netfilter >> /etc/modules-load.d/kubernetes.conf
+      - rmmod irdma
+      - echo "blacklist irdma" >> /etc/modprobe.d/blacklist.conf
+      - echo net.bridge.bridge-nf-call-iptables = 1 >> /etc/sysctl.d/99-kubernetes-cri.conf
+      - echo net.ipv4.ip_forward = 1 >> /etc/sysctl.d/99-kubernetes-cri.conf
+      - echo net.bridge.bridge-nf-call-ip6tables = 1 >> /etc/sysctl.d/99-kubernetes-cri.conf
+      - sysctl --system
+      - export CRIO_REPO_VERSION=${CRIO_REPO_VERSION:-v1.34}
+      - export CRIO_BINARIES_VERSION=${CRIO_BINARIES_VERSION:-1.34.2-150500.1.1}
+      - echo [cri-o] >> /etc/yum.repos.d/cri-o.repo
+      - echo name=CRI-O >> /etc/yum.repos.d/cri-o.repo
+      - echo baseurl=https://download.opensuse.org/repositories/isv:/cri-o:/stable:/$CRIO_REPO_VERSION/rpm/ >> /etc/yum.repos.d/cri-o.repo
+      - echo enabled=1 >> /etc/yum.repos.d/cri-o.repo
+      - echo gpgcheck=1 >> /etc/yum.repos.d/cri-o.repo
+      - echo gpgkey=https://download.opensuse.org/repositories/isv:/cri-o:/stable:/$CRIO_REPO_VERSION/rpm/repodata/repomd.xml.key >> /etc/yum.repos.d/cri-o.repo
+      - dnf install -y cri-o-$CRIO_BINARIES_VERSION.x86_64
+      - mkdir /etc/crio/net.d
+      - mv /etc/cni/net.d/10-crio-bridge.conflist.disabled /etc/crio/net.d/
+      - rm -rf /etc/cni/net.d/
+      - systemctl enable crio
+      - systemctl start  crio
+      - systemctl stop firewalld
+      - systemctl disable firewalld
+      - setenforce 0
+      - sed -i 's/enforcing/permissive/g' /etc/selinux/config
+      postKubeadmCommands:
+      - 'CP_NODE_IP=`cat /etc/kubernetes/kubelet.conf | yq .clusters[0].cluster.server | cut -d / -f 3 | cut -d : -f 1`'
+      - yum -y install buildah
+      - yum -y install podman
+      - cd /root
+      - sed -i 's/(KUBELET_KUBEADM_ARGS=".*)"/\1 --feature-gates=DynamicResourceAllocation=true --feature-gates=KubeletPodResourcesDynamicResources=true --feature-gates=KubeletPodResourcesGet=true --feature-gates=DRADeviceTaints=true"/g' /var/lib/kubelet/kubeadm-flags.env -r
+      - systemctl restart kubelet
+      - yum -y install make
+      - yum -y install emacs
+      - cd /root
+      - auditctl -R /etc/audit/rules.d/custom-audit.rules
+      - export NFS_UTILS_BINARIES_VERSION=${NFS_UTILS_BINARIES_VERSION:-2.5.4-34.el9}
+      - dnf install -y nfs-utils-$NFS_UTILS_BINARIES_VERSION.x86_64
+      - echo "K8s Node setup done!"

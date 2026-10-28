@@ -3,6 +3,8 @@
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
+  annotations:
+    helm.sh/resource-policy: keep
   labels:
     app.kubernetes.io/name: resource-pool-manager
     app.kubernetes.io/managed-by: kustomize
@@ -14,6 +16,7 @@ spec:
   dnsNames:
   - SERVICE_NAME.SERVICE_NAMESPACE.svc
   - SERVICE_NAME.SERVICE_NAMESPACE.svc.cluster.local
+  - resource-pool-manager-webhook-service.SERVICE_NAMESPACE.svc
   issuerRef:
     kind: Issuer
     name: selfsigned-issuer

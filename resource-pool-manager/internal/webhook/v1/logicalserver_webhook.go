@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package v1
 
 import (
@@ -20,10 +6,9 @@ import (
 
 	"resource-pool-manager/internal/controller"
 
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	rpmv1 "resource-pool-manager/api/v1"
@@ -45,21 +30,25 @@ var log = logf.Log.WithName("logicalserver-resource")
 // as this struct is used only for temporary operations and does not need to be deeply copied.
 type LogicalServerCustomValidator struct{}
 
-var _ webhook.CustomValidator = &LogicalServerCustomValidator{}
+var _ admission.Validator[*rpmv1.LogicalServer] = &LogicalServerCustomValidator{}
+
+// NewLogicalServerWebhookManagedBy is a variable to allow for easier testing of the webhook registration.
+// It can be overridden in tests to provide a mock implementation.
+var NewLogicalServerWebhookManagedBy = func(mgr ctrl.Manager) *builder.WebhookBuilder[*rpmv1.LogicalServer] {
+	return ctrl.NewWebhookManagedBy(mgr, &rpmv1.LogicalServer{})
+}
 
 // SetupLogicalServerWebhookWithManager registers the webhook for LogicalServer in the manager.
 func (v *LogicalServerCustomValidator) SetupLogicalServerWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).
-		For(&rpmv1.LogicalServer{}).
+	return NewLogicalServerWebhookManagedBy(mgr).
 		WithValidator(v).
 		Complete()
 }
 
 // ValidateCreate implements webhook.CustomValidator so a webhook will be registered for the type LogicalServer.
-func (*LogicalServerCustomValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	ls, ok := obj.(*rpmv1.LogicalServer)
-	if !ok {
-		return nil, fmt.Errorf("expected a LogicalServer object but got %T", obj)
+func (*LogicalServerCustomValidator) ValidateCreate(_ context.Context, ls *rpmv1.LogicalServer) (admission.Warnings, error) {
+	if ls == nil {
+		return nil, fmt.Errorf("expected a LogicalServer object but got %T", ls)
 	}
 	// validate tenantLogicalInfraRef is set
 	if ls.Spec.TenantLogicalInfraRef == nil {
@@ -77,19 +66,17 @@ func (*LogicalServerCustomValidator) ValidateCreate(_ context.Context, obj runti
 }
 
 // ValidateUpdate implements webhook.CustomValidator so a webhook will be registered for the type LogicalServer.
-func (*LogicalServerCustomValidator) ValidateUpdate(_ context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
-	newLS, ok := newObj.(*rpmv1.LogicalServer)
-	if !ok {
-		return nil, fmt.Errorf("expected a LogicalServer object for the newObj but got %T", newObj)
+func (*LogicalServerCustomValidator) ValidateUpdate(_ context.Context, oldLs, newLs *rpmv1.LogicalServer) (admission.Warnings, error) {
+	if newLs == nil {
+		return nil, fmt.Errorf("expected a LogicalServer object for the newObj but got %T", newLs)
 	}
-	oldLS, ok := oldObj.(*rpmv1.LogicalServer)
-	if !ok {
-		return nil, fmt.Errorf("expected a LogicalServer object for the oldObj but got %T", oldObj)
+	if oldLs == nil {
+		return nil, fmt.Errorf("expected a LogicalServer object for the oldObj but got %T", oldLs)
 	}
 
 	// validate changes to serverSpec.gpus
-	oldGPUSpec := oldLS.Spec.ServerSpec.GPU
-	newGPUSpec := newLS.Spec.ServerSpec.GPU
+	oldGPUSpec := oldLs.Spec.ServerSpec.GPU
+	newGPUSpec := newLs.Spec.ServerSpec.GPU
 	// compare the old and new GPU specs
 	switch compareResult := controller.CompareGPUSpec(oldGPUSpec, newGPUSpec); compareResult {
 	case controller.SpecEqual:
@@ -98,10 +85,10 @@ func (*LogicalServerCustomValidator) ValidateUpdate(_ context.Context, oldObj, n
 		controller.SpecAssignmentRemoved:
 		// changes are allowed.
 		// reject if status.appliedSpec.type is not ComposedServer
-		if newLS.Status.AppliedSpec == nil || newLS.Status.AppliedSpec.Type != rpmv1.AppliedServerTypeComposed {
+		if newLs.Status.AppliedSpec == nil || newLs.Status.AppliedSpec.Type != rpmv1.AppliedServerTypeComposed {
 			var appliedServerType string
-			if newLS.Status.AppliedSpec != nil {
-				appliedServerType = string(newLS.Status.AppliedSpec.Type)
+			if newLs.Status.AppliedSpec != nil {
+				appliedServerType = string(newLs.Status.AppliedSpec.Type)
 			} else {
 				appliedServerType = "nil"
 			}
@@ -119,10 +106,9 @@ func (*LogicalServerCustomValidator) ValidateUpdate(_ context.Context, oldObj, n
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type LogicalServer.
-func (*LogicalServerCustomValidator) ValidateDelete(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	_, ok := obj.(*rpmv1.LogicalServer)
-	if !ok {
-		return nil, fmt.Errorf("expected a LogicalServer object but got %T", obj)
+func (*LogicalServerCustomValidator) ValidateDelete(_ context.Context, ls *rpmv1.LogicalServer) (admission.Warnings, error) {
+	if ls == nil {
+		return nil, fmt.Errorf("expected a LogicalServer object but got %T", ls)
 	}
 
 	return nil, nil

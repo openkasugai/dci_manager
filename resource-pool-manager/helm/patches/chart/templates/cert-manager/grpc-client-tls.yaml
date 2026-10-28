@@ -1,0 +1,26 @@
+{{- if and .Values.certManager.enabled .Values.grpc.tls.enabled }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  annotations:
+    "helm.sh/resource-policy": keep
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/name: {{ include "resource-pool-manager.name" . }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name (.Chart.Version | replace "+" "_") | quote }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  name: grpc-client-tls
+  namespace: {{ .Release.Namespace }}
+spec:
+  commonName: {{ include "resource-pool-manager.resourceName" (dict "suffix" "grpc-client" "context" $) }}
+  issuerRef:
+    group: {{ default "cert-manager.io" .Values.grpc.tls.issuerRef.group }}
+    kind: {{ default "ClusterIssuer" .Values.grpc.tls.issuerRef.kind }}
+    name: {{ default "shared-root-ca" .Values.grpc.tls.issuerRef.name }}
+  secretName: grpc-client-tls
+  usages:
+  - client auth
+  - digital signature
+  - key encipherment
+{{- end }}

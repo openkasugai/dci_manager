@@ -600,6 +600,61 @@ data:
           folder: default-alert-rules
           interval: 1m
           rules:
+            - uid: ffar7sq6knjswc
+              title: NIC Link Flapping
+              condition: C
+              data:
+                - refId: A
+                  relativeTimeRange:
+                    from: 300
+                    to: 0
+                  datasourceUid: prometheus
+                  model:
+                    disableTextWrap: false
+                    editorMode: code
+                    expr: 'changes(node_network_up{device!~"lo"}[5m])'
+                    fullMetaSearch: false
+                    includeNullMetadata: true
+                    instant: true
+                    intervalMs: 1000
+                    legendFormat: __auto
+                    maxDataPoints: 43200
+                    range: false
+                    refId: A
+                    useBackend: false
+                - refId: C
+                  datasourceUid: __expr__
+                  model:
+                    conditions:
+                        - evaluator:
+                            params:
+                                - 2
+                            type: gte
+                          operator:
+                            type: and
+                          query:
+                            params:
+                                - C
+                          reducer:
+                            params: []
+                            type: last
+                          type: query
+                    datasource:
+                        type: __expr__
+                        uid: __expr__
+                    expression: A
+                    intervalMs: 1000
+                    maxDataPoints: 43200
+                    refId: C
+                    type: threshold
+              dashboardUid: ""
+              panelId: 0
+              noDataState: NoData
+              execErrState: Error
+              for: 1m
+              isPaused: false
+              notification_settings:
+                receiver: email
             - uid: ffar7sq6knjswb
               title: NIC Link Down or Unstable
               condition: C
@@ -612,7 +667,7 @@ data:
                   model:
                     disableTextWrap: false
                     editorMode: code
-                    expr: 'avg_over_time(node_network_up{device!~"lo"}[5m]) '
+                    expr: '(node_network_up{device!~"lo"} == 0) and (max_over_time(node_network_up{device!~"lo"}[10m]) == 1) and (changes(node_network_up{device!~"lo"}[5m]) >= 1)'
                     fullMetaSearch: false
                     includeNullMetadata: true
                     instant: true

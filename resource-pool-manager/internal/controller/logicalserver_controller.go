@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -37,7 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,7 +46,7 @@ type LogicalServerReconciler struct {
 	client.Client
 	Scheme    *runtime.Scheme
 	APIReader client.Reader
-	Recorder  record.EventRecorder
+	Recorder  events.EventRecorder
 	// Key is the Physical Infrastructure ID.
 	PhysicalInfraClients  map[int32]PhysicalInfraClientsType
 	DefaultLoc            string
@@ -176,7 +162,7 @@ const (
 // +kubebuilder:rbac:groups=example.com,resources=logicalservers/finalizers,verbs=update
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch
-// +kubebuilder:rbac:groups=core,resources=events,verbs=create;update;patch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.
@@ -300,6 +286,9 @@ func (r *LogicalServerReconciler) doReconcile(ctx context.Context, ls *rpmv1.Log
 	case rpmv1.LogicalServerStateDRPoweredOff:
 		return r.handleDRPoweredOff(ctx, ls)
 
+	case rpmv1.LogicalServerStateDRDecided:
+		return r.handleDRDecided(ctx, ls)
+
 	case rpmv1.LogicalServerStateDRReconfiguring:
 		return r.handleDRReconfiguring(ctx, ls)
 
@@ -363,8 +352,8 @@ func (r *LogicalServerReconciler) doReconcileDelete(ctx context.Context, ls *rpm
 	case rpmv1.LogicalServerStatePoweringOffToDelete:
 		return r.handleDeleteOnPoweringOffToDelete(ctx, ls)
 
-	case rpmv1.LogicalServerStateStandby, rpmv1.LogicalServerStateDRPoweredOff, rpmv1.LogicalServerStateDRReconfiguring,
-		rpmv1.LogicalServerStateDRReconfigured, rpmv1.LogicalServerStateDRPoweringOn:
+	case rpmv1.LogicalServerStateStandby, rpmv1.LogicalServerStateDRPoweredOff, rpmv1.LogicalServerStateDRDecided,
+		rpmv1.LogicalServerStateDRReconfiguring, rpmv1.LogicalServerStateDRReconfigured, rpmv1.LogicalServerStateDRPoweringOn:
 		return r.handleDeleteOnPoweringOn(ctx, ls)
 
 	case rpmv1.LogicalServerStatePoweringOnToDelete:
@@ -389,7 +378,7 @@ func (r *LogicalServerReconciler) doReconcileDelete(ctx context.Context, ls *rpm
 		return r.handleDeleteOnDeletedComposedServer(ctx, ls)
 
 	case rpmv1.LogicalServerStateDeleteFinished:
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "DeleteFinished", "Logical server deletion completed")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "DeleteFinished", "Reconciling", "Logical server deletion completed")
 		controllerutil.RemoveFinalizer(ls, rpmv1.LogicalServerFinalizerName)
 		return ctrl.Result{}, nil
 	}
@@ -449,7 +438,7 @@ func (r *LogicalServerReconciler) handleInitial(ctx context.Context, ls *rpmv1.L
 	}
 
 	// complete initial processing, decided placement
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "DecidedPlacement",
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "DecidedPlacement", "",
 		"Decided to place %s on %s", ls.Status.AppliedSpec.Type, *ls.Status.ServerID)
 	ls.Status.State = rpmv1.LogicalServerStateDecided
 	return ctrl.Result{}, nil
@@ -462,7 +451,7 @@ func (r *LogicalServerReconciler) handleDecided(ctx context.Context, ls *rpmv1.L
 		if err := r.registerBareMetalServer(ctx, ls); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to register COTS server: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "RegisteringServer", "Started registering COTS server")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "RegisteringServer", "Reconciling", "Started registering COTS server")
 		ls.Status.State = rpmv1.LogicalServerStateRegistering
 		return ctrl.Result{}, nil
 
@@ -470,7 +459,7 @@ func (r *LogicalServerReconciler) handleDecided(ctx context.Context, ls *rpmv1.L
 		if err := r.registerVMServer(ctx, ls); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to register VM server: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "RegisteringServer", "Started registering VM server")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "RegisteringServer", "Reconciling", "Started registering VM server")
 		ls.Status.State = rpmv1.LogicalServerStateRegistering
 		return ctrl.Result{}, nil
 
@@ -478,7 +467,7 @@ func (r *LogicalServerReconciler) handleDecided(ctx context.Context, ls *rpmv1.L
 		if err := r.createComposedServer(ctx, ls); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to create composed server: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "CreatingComposedServer", "Started creating composed server")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "CreatingComposedServer", "Reconciling", "Started creating composed server")
 		ls.Status.State = rpmv1.LogicalServerStateCreatingComposedServer
 		return ctrl.Result{}, nil
 
@@ -541,7 +530,7 @@ func (r *LogicalServerReconciler) handleRegistered(ctx context.Context, ls *rpmv
 		return ctrl.Result{}, fmt.Errorf("failed to request OS deployment: %w", err)
 	}
 	// await OS deployment completion
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "DeployingOS", "Started OS deployment")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "DeployingOS", "Reconciling", "Started OS deployment")
 	ls.Status.State = rpmv1.LogicalServerStateDeploying
 	return ctrl.Result{}, nil
 }
@@ -583,7 +572,7 @@ func (r *LogicalServerReconciler) handleDeployed(ctx context.Context, ls *rpmv1.
 	recordMetricProvisioningDuration(ctx, ls)
 
 	ls.Status.RequestedSpec = nil
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Provisioned", "Logical server provisioned successfully")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Provisioned", "Reconciling", "Logical server provisioned successfully")
 	ls.Status.State = rpmv1.LogicalServerStateProvisioned
 	return ctrl.Result{}, nil
 }
@@ -610,7 +599,7 @@ func (r *LogicalServerReconciler) handleCreatedComposedServer(ctx context.Contex
 	if err := r.registerBareMetalServer(ctx, ls); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to register composed server: %w", err)
 	}
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "RegisteringServer", "Started registering composed server")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "RegisteringServer", "Reconciling", "Started registering composed server")
 	ls.Status.State = rpmv1.LogicalServerStateRegistering
 	return ctrl.Result{}, nil
 }
@@ -622,7 +611,7 @@ func (r *LogicalServerReconciler) handleProvisioned(ctx context.Context, ls *rpm
 		if err := r.powerOffRequest(ctx, *ls.Status.MaasMachineID, *ls.Status.Location); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to power off maas machine: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOff", "Powering off spare server")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOff", "Reconciling", "Powering off spare server")
 		ls.Status.State = rpmv1.LogicalServerStatePoweringOff
 		return ctrl.Result{}, nil
 	}
@@ -645,7 +634,8 @@ func (r *LogicalServerReconciler) handleProvisioned(ctx context.Context, ls *rpm
 		ls.Status.AppliedSpec.PreviousTenantLogicalInfraRef = ls.Status.AppliedSpec.CurrentTenantLogicalInfraRef.DeepCopy()
 		ls.Status.AppliedSpec.CurrentTenantLogicalInfraRef = nil
 
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Detached", "Detached from tenant logical infra: %s", currentTliRef.Name)
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Detached", "Reconciling",
+			"Detached from tenant logical infra: %s", currentTliRef.Name)
 		ls.Status.State = rpmv1.LogicalServerStateDetached
 		return ctrl.Result{}, nil
 	}
@@ -654,7 +644,6 @@ func (r *LogicalServerReconciler) handleProvisioned(ctx context.Context, ls *rpm
 	return ctrl.Result{}, nil
 }
 
-//nolint:dupl // Similar code exists, but acceptable.
 func (r *LogicalServerReconciler) handlePoweringOff(ctx context.Context, ls *rpmv1.LogicalServer) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	// check if the power state is turned off
@@ -667,6 +656,7 @@ func (r *LogicalServerReconciler) handlePoweringOff(ctx context.Context, ls *rpm
 		return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 	}
 
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Standby", "Reconciling", "Completed power off and transited to standby state")
 	ls.Status.State = rpmv1.LogicalServerStateStandby
 	return ctrl.Result{}, nil
 }
@@ -702,12 +692,12 @@ func (r *LogicalServerReconciler) handleStandby(ctx context.Context, ls *rpmv1.L
 				// GPU spec has changed and the change is supported
 				// set requested spec to current spec for reconfiguration
 				ls.Status.RequestedSpec = r.buildStatusRequestedSpec(&ls.Spec)
-				// reconfigure GPUs
-				if err := r.reconfigureGPUs(ctx, ls); err != nil {
+				// reserve GPUs (no CDI side effect yet); the actual cdiCardScalingRequest is
+				// issued in handleDRDecided after this reservation is persisted.
+				if err := r.reserveCdiGPUs(ctx, ls, compareResult); err != nil {
 					return ctrl.Result{}, fmt.Errorf("failed to reconfigure GPUs: %w", err)
 				}
-				r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Reconfiguring", "Started reconfiguring GPU")
-				ls.Status.State = rpmv1.LogicalServerStateDRReconfiguring
+				ls.Status.State = rpmv1.LogicalServerStateDRDecided
 				return ctrl.Result{}, nil
 			default:
 				return ctrl.Result{}, fmt.Errorf("unsupported GPU spec change: %s, old=%+v, new=%+v",
@@ -721,7 +711,7 @@ func (r *LogicalServerReconciler) handleStandby(ctx context.Context, ls *rpmv1.L
 		if err := r.powerOnRequest(ctx, ls); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to power on maas machine: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOn", "Powering on server to exit standby state")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOn", "Reconciling", "Powering on server to exit standby state")
 		ls.Status.State = rpmv1.LogicalServerStateDRPoweringOn
 		return ctrl.Result{}, nil
 	}
@@ -752,7 +742,7 @@ func (r *LogicalServerReconciler) handleDetached(ctx context.Context, ls *rpmv1.
 		// set requested spec to current spec for reconfiguration
 		ls.Status.RequestedSpec = r.buildStatusRequestedSpec(&ls.Spec)
 
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOff", "Powering off server to prepare GPU reconfiguration")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOff", "Reconciling", "Powering off server to prepare GPU reconfiguration")
 		ls.Status.State = rpmv1.LogicalServerStateDRPoweringOff
 	default:
 		return ctrl.Result{}, fmt.Errorf("unsupported GPU spec change: %s, old=%+v, new=%+v",
@@ -761,7 +751,6 @@ func (r *LogicalServerReconciler) handleDetached(ctx context.Context, ls *rpmv1.
 	return ctrl.Result{}, nil
 }
 
-//nolint:dupl // Similar code exists, but acceptable.
 func (r *LogicalServerReconciler) handleDRPoweringOff(ctx context.Context, ls *rpmv1.LogicalServer) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	// check if the power state is turned off
@@ -791,18 +780,108 @@ func (r *LogicalServerReconciler) handleDRPoweredOff(ctx context.Context, ls *rp
 		return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 	}
 
-	// request to reconfigure GPUs
-	if err := r.reconfigureGPUs(ctx, ls); err != nil {
+	// determine the GPU spec change to drive the reservation.
+	appliedGPU, err := getAppliedGPUSpecRequired(ls)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to get applied GPU spec: %w", err)
+	}
+	if ls.Status.RequestedSpec == nil {
+		return ctrl.Result{}, errors.New(".status.requestedSpec is nil")
+	}
+	compareResult := CompareGPUSpec(appliedGPU, ls.Status.RequestedSpec.ServerSpec.GPU)
+
+	// reserve GPUs for reconfiguration (no CDI side effect yet); the actual
+	// cdiCardScalingRequest is issued in handleDRDecided after this reservation
+	// is persisted, preventing GPU resource leakage if the state Patch fails.
+	if err := r.reserveCdiGPUs(ctx, ls, compareResult); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to reconfigure GPUs: %w", err)
 	}
 
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Reconfiguring", "Started reconfiguring GPU")
+	ls.Status.State = rpmv1.LogicalServerStateDRDecided
+	return ctrl.Result{}, nil
+}
+
+// handleDRDecided handles the DRDecided state, where GPU resources have been reserved
+// (see reserveCdiGPUs) and the reservation has been persisted by the
+// preceding state Patch. It issues the actual cdiCardScalingRequest using the reserved
+// GPU IDs and transitions to DRReconfiguring.
+//
+// If the state Patch after this handler fails, the next reconcile re-enters here with
+// the same reservation persisted in .Status.AppliedSpec.SelectedCdiResource.GPUs, so
+// the same request is re-issued (no GPU resource leak).
+func (r *LogicalServerReconciler) handleDRDecided(ctx context.Context, ls *rpmv1.LogicalServer) (ctrl.Result, error) {
+	if err := r.commitGPUReconfiguration(ctx, ls); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to reconfigure GPUs: %w", err)
+	}
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Reconfiguring", "Reconciling", "Started reconfiguring GPU")
 	ls.Status.State = rpmv1.LogicalServerStateDRReconfiguring
 	return ctrl.Result{}, nil
 }
 
+// reserveCdiGPUs selects unused GPUs from the CDI resource pool for the GPU
+// reconfiguration plan and records the selected GPU IDs in
+// .Status.AppliedSpec.SelectedCdiResource.GPUs as a reservation.
+//
+// `compareResult` is the precomputed CompareGPUSpec(appliedGPU, requestedGPU) value.
+//
+// It does NOT issue cdiCardScalingRequest and does NOT update
+// .Status.AppliedSpec.ServerSpec.GPUs. After this returns successfully, the caller is
+// expected to transition the state to LogicalServerStateDRDecided so that the
+// reservation is persisted before the actual CDI side effect is performed in
+// commitGPUReconfiguration (called from handleDRDecided).
+func (r *LogicalServerReconciler) reserveCdiGPUs(ctx context.Context, ls *rpmv1.LogicalServer,
+	compareResult SpecCompareResult,
+) error {
+	tCdi, err := dbFindCdiByCdiID(ctx, *ls.Status.CdiID)
+	if err != nil {
+		return fmt.Errorf("failed to find CDI management: %w", err)
+	}
+	appliedGPU, err := getAppliedGPUSpecRequired(ls)
+	if err != nil {
+		return fmt.Errorf("failed to get applied GPU spec: %w", err)
+	}
+	if ls.Status.RequestedSpec == nil {
+		return errors.New(".status.requestedSpec is nil")
+	}
+	requestedGPU := ls.Status.RequestedSpec.ServerSpec.GPU
+	if ls.Status.AppliedSpec == nil {
+		return errors.New(".status.appliedSpec is nil")
+	}
+
+	// Select unused GPUs to be added. Remove ops do not need to be reserved because
+	// they can be re-derived from the spec diff in commit phase.
+	toAdd, err := r.searchGPUsToReserve(ctx, appliedGPU, requestedGPU, compareResult, tCdi)
+	if err != nil {
+		return fmt.Errorf("failed to select GPUs to reserve: old=%+v, new=%+v: %w",
+			appliedGPU, requestedGPU, err)
+	}
+	if len(toAdd) == 0 {
+		return nil
+	}
+
+	// Persist the reservation: append selected GPU IDs to SelectedCdiResource.GPUs.
+	if ls.Status.AppliedSpec.SelectedCdiResource == nil {
+		ls.Status.AppliedSpec.SelectedCdiResource = &rpmv1.SelectedCdiResourceData{}
+	}
+	ls.Status.AppliedSpec.SelectedCdiResource.GPUs = append(
+		ls.Status.AppliedSpec.SelectedCdiResource.GPUs, toAdd...)
+	return nil
+}
+
+// commitGPUReconfiguration re-derives the GPU reconfiguration parameters from the
+// reservation persisted in .Status.AppliedSpec.SelectedCdiResource.GPUs and the spec
+// diff (.Status.AppliedSpec.ServerSpec.GPUs vs .Status.RequestedSpec.ServerSpec.GPU),
+// issues cdiCardScalingRequest, and updates .Status.AppliedSpec to reflect the
+// post-reconfiguration state.
+//
+// Unlike reserveCdiGPUs, this function does NOT query the CDI resource
+// pool for unused GPUs; the GPUs to add are taken from the reservation. This makes
+// retries safe with respect to GPU resource leakage: if the state Patch after this
+// function fails, the next reconcile re-enters with the SAME reservation and issues
+// the SAME request.
+//
 //nolint:gocyclo // Complexity is acceptable for this function.
-func (r *LogicalServerReconciler) reconfigureGPUs(ctx context.Context, ls *rpmv1.LogicalServer) error {
+func (r *LogicalServerReconciler) commitGPUReconfiguration(ctx context.Context, ls *rpmv1.LogicalServer) error {
 	tCdi, err := dbFindCdiByCdiID(ctx, *ls.Status.CdiID)
 	if err != nil {
 		return fmt.Errorf("failed to find CDI management: %w", err)
@@ -823,10 +902,10 @@ func (r *LogicalServerReconciler) reconfigureGPUs(ctx context.Context, ls *rpmv1
 		gpuIDs = ls.Status.AppliedSpec.SelectedCdiResource.GPUs
 	}
 
-	// build GPU reconfiguration parameters
-	params, err := r.buildGPUReconfigurationParams(ctx, appliedGPU, requestedGPU, gpuIDs, tCdi)
+	// re-derive params from the reservation (Add) and spec diff (Remove); no CDI search.
+	params, err := r.buildGPUReconfigurationParams(appliedGPU, requestedGPU, gpuIDs)
 	if err != nil {
-		return fmt.Errorf("failed to build GPU reconfiguration parameter: old=%+v, new=%+v: %w",
+		return fmt.Errorf("failed to build GPU commit parameter: old=%+v, new=%+v: %w",
 			appliedGPU, requestedGPU, err)
 	}
 
@@ -851,8 +930,7 @@ func (r *LogicalServerReconciler) reconfigureGPUs(ctx context.Context, ls *rpmv1
 			appliedGPU.Model = requestedGPU.Model
 			appliedGPU.Num++
 			appliedGPU.Assignments = append(appliedGPU.Assignments, rpmv1.GPUAssignment{UUID: p.gpuID.UUID})
-			// add to gpuIDs
-			gpuIDs = append(gpuIDs, *p.gpuID)
+			// gpuIDs already contains this entry (reserved in reserveCdiGPUs)
 		} else if p.param.Op == cl.PAPICdiCardScalingOpRemove {
 			// find UUID from resource name
 			var uuid string
@@ -965,7 +1043,7 @@ func (r *LogicalServerReconciler) handleDRReconfigured(ctx context.Context, ls *
 	if err := r.powerOnRequest(ctx, ls); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to power on server: %w", err)
 	}
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOn", "Powering on server after GPU reconfiguration")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOn", "Reconciling", "Powering on server after GPU reconfiguration")
 	ls.Status.State = rpmv1.LogicalServerStateDRPoweringOn
 	return ctrl.Result{}, nil
 }
@@ -1008,8 +1086,8 @@ func (r *LogicalServerReconciler) handleDRPoweredOn(ctx context.Context, ls *rpm
 			return ctrl.Result{}, fmt.Errorf("failed to request network update: %w", err)
 		}
 
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Joining", "Start updating network and joining to tenant logical infra: %s",
-			requestedTliRef.Name)
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Joining", "Reconciling",
+			"Start updating network and joining to tenant logical infra: %s", requestedTliRef.Name)
 		ls.Status.State = rpmv1.LogicalServerStateSJJoining
 	} else {
 		previousTliRef := ls.Status.AppliedSpec.PreviousTenantLogicalInfraRef
@@ -1022,11 +1100,11 @@ func (r *LogicalServerReconciler) handleDRPoweredOn(ctx context.Context, ls *rpm
 		}
 
 		// Request to join the cluster by kubeadm join
-		if err := r.kubeadmJoinRequest(ctx, *ls.Status.MaasMachineID, requestedTliRef, *ls.Status.Location); err != nil {
+		if err := r.kubeadmJoinRequest(ctx, *ls.Status.MaasMachineID, requestedTliRef, ls.Status.NWInterfaces, *ls.Status.Location); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to request kubeadm join: %w", err)
 		}
 
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Rejoining", "Start rejoining to tenant logical infra: %s",
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Rejoining", "Reconciling", "Start rejoining to tenant logical infra: %s",
 			requestedTliRef.Name)
 		ls.Status.State = rpmv1.LogicalServerStateDRJoining
 	}
@@ -1056,7 +1134,7 @@ func (r *LogicalServerReconciler) handleDRJoining(ctx context.Context, ls *rpmv1
 	ls.Status.AppliedSpec.Role = ls.Status.RequestedSpec.Role
 
 	ls.Status.RequestedSpec = nil
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Rejoined", "Rejoined to tenant logical infra successfully")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Rejoined", "Reconciling", "Rejoined to tenant logical infra successfully")
 	ls.Status.State = rpmv1.LogicalServerStateProvisioned
 	return ctrl.Result{}, nil
 }
@@ -1100,19 +1178,58 @@ func (r *LogicalServerReconciler) handleSJJoining(ctx context.Context, ls *rpmv1
 	ls.Status.AppliedSpec.Role = ls.Status.RequestedSpec.Role
 
 	ls.Status.RequestedSpec = nil
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "Joined", "Update network and join to tenant logical infra completed successfully")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "Joined", "Reconciling",
+		"Update network and join to tenant logical infra completed successfully")
 	ls.Status.State = rpmv1.LogicalServerStateProvisioned
 	return ctrl.Result{}, nil
 }
 
 // handleDeleteOnInitial handles the initial state
-func (*LogicalServerReconciler) handleDeleteOnInitial(ctx context.Context, ls *rpmv1.LogicalServer) (ctrl.Result, error) {
+func (r *LogicalServerReconciler) handleDeleteOnInitial(ctx context.Context, ls *rpmv1.LogicalServer) (ctrl.Result, error) {
+	// for VM type, the VM annotation may have been added to a host LogicalServer in
+	// prepareVMServer() before failing in decideVMServer(), so remove it here if present.
+	if ls.Spec.ServerSpec.Type == rpmv1.ReqServerTypeVM {
+		if err := r.removeVMAnnotationFromHosts(ctx, makeLogicalServerName(ls)); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to remove VM annotation from host: %w", err)
+		}
+	}
+
 	if err := dbDeleteLogicalServerByUID(ctx, ls.UID); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to delete logical server record: %w", err)
 	}
 
 	ls.Status.State = rpmv1.LogicalServerStateDeleteFinished
 	return ctrl.Result{}, nil
+}
+
+// removeVMAnnotationFromHosts searches all LogicalServers for any that has
+// vmName in its VMs annotation and removes the entry.
+func (r *LogicalServerReconciler) removeVMAnnotationFromHosts(ctx context.Context, vmName string) error {
+	hostLSs := &rpmv1.LogicalServerList{}
+	if err := r.List(ctx, hostLSs); err != nil {
+		return fmt.Errorf("failed to list logical servers: %w", err)
+	}
+	for i := range hostLSs.Items {
+		hostLS := &hostLSs.Items[i]
+		if hostLS.Status.AppliedSpec == nil ||
+			(hostLS.Status.AppliedSpec.Role != rpmv1.RoleTypeHostForVMControlPlane &&
+				hostLS.Status.AppliedSpec.Role != rpmv1.RoleTypeHostForVMWorker) {
+			continue
+		}
+		vms, err := r.getVMsAnnotation(hostLS)
+		if err != nil {
+			return fmt.Errorf("failed to get VMs annotation of %s: %w", hostLS.Name, err)
+		}
+		if !slices.ContainsFunc(vms, func(vm map[string]string) bool {
+			return vm[objectKeyLogicalServer] == vmName
+		}) {
+			continue
+		}
+		if _, err := r.removeVMAnnotation(ctx, hostLS, vmName); err != nil {
+			return fmt.Errorf("failed to remove VM annotation from host %s: %w", hostLS.Name, err)
+		}
+	}
+	return nil
 }
 
 // handleDeleteOnDecided handles the decided state
@@ -1193,7 +1310,7 @@ func (r *LogicalServerReconciler) handleDeleteOnRegistering(ctx context.Context,
 		return ctrl.Result{}, fmt.Errorf("failed to cancel machine request: %w", err)
 	}
 
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "DeletingServer", "Canceled server registration")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "DeletingServer", "Reconciling", "Canceled server registration")
 	ls.Status.State = rpmv1.LogicalServerStateDeleting
 	return ctrl.Result{}, nil
 }
@@ -1234,9 +1351,9 @@ func (r *LogicalServerReconciler) handleDeleteOnDeploying(ctx context.Context, l
 		if err = r.osReleaseRequest(ctx, *ls.Status.MaasMachineID, *ls.Status.Location); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to request OS release: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "ReleasingOS", "Started OS release")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "ReleasingOS", "Reconciling", "Started OS release")
 	} else {
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "ReleasingOS", "Canceled OS deployment")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "ReleasingOS", "Reconciling", "Canceled OS deployment")
 	}
 	ls.Status.State = rpmv1.LogicalServerStateReleasing
 	return ctrl.Result{}, nil
@@ -1272,6 +1389,7 @@ func (r *LogicalServerReconciler) handleDeleteOnDeployed(ctx context.Context, ls
 		if err = r.osReleaseRequest(ctx, *ls.Status.MaasMachineID, *ls.Status.Location); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to request OS release: %w", err)
 		}
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "ReleasingOS", "Reconciling", "Started OS release")
 	}
 
 	ls.Status.State = rpmv1.LogicalServerStateReleasing
@@ -1301,7 +1419,7 @@ func (r *LogicalServerReconciler) handleDeleteOnCreatingComposedServer(ctx conte
 		log.Info("cdi machine already deleted")
 	}
 
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "DeletingComposedServer", "Started deleting composed server")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "DeletingComposedServer", "Reconciling", "Started deleting composed server")
 	ls.Status.State = rpmv1.LogicalServerStateDeletingComposedServer
 	return ctrl.Result{}, nil
 }
@@ -1349,7 +1467,7 @@ func (r *LogicalServerReconciler) handleDeleteOnPoweringOff(ctx context.Context,
 	if err := r.powerOffRequest(ctx, *ls.Status.MaasMachineID, *ls.Status.Location); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to power off maas machine: %w", err)
 	}
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOff", "Powering off server to delete")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOff", "Reconciling", "Powering off server to delete")
 
 	ls.Status.State = rpmv1.LogicalServerStatePoweringOffToDelete
 	return ctrl.Result{}, nil
@@ -1369,7 +1487,7 @@ func (r *LogicalServerReconciler) handleDeleteOnPoweringOffToDelete(ctx context.
 		if err := r.powerOffRequest(ctx, *ls.Status.MaasMachineID, *ls.Status.Location); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to power off maas machine: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOff", "Powering off server to delete")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOff", "Reconciling", "Powering off server to delete")
 		return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 	}
 
@@ -1377,7 +1495,7 @@ func (r *LogicalServerReconciler) handleDeleteOnPoweringOffToDelete(ctx context.
 	if err := r.powerOnRequest(ctx, ls); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to power on maas machine: %w", err)
 	}
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOn", "Powering on server to delete")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOn", "Reconciling", "Powering on server to delete")
 
 	ls.Status.State = rpmv1.LogicalServerStatePoweringOnToDelete
 	return ctrl.Result{}, nil
@@ -1407,7 +1525,7 @@ func (r *LogicalServerReconciler) handleDeleteOnPoweringOn(ctx context.Context, 
 	if err := r.powerOnRequest(ctx, ls); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to power on maas machine: %w", err)
 	}
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOn", "Powering on server to delete")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOn", "Reconciling", "Powering on server to delete")
 
 	ls.Status.State = rpmv1.LogicalServerStatePoweringOnToDelete
 	return ctrl.Result{}, nil
@@ -1428,7 +1546,7 @@ func (r *LogicalServerReconciler) handleDeleteOnPoweringOnToDelete(ctx context.C
 		if err = r.powerOnRequest(ctx, ls); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to power on maas machine: %w", err)
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "PoweringOn", "Powering on server to delete")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "PoweringOn", "Reconciling", "Powering on server to delete")
 		return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 	}
 
@@ -1439,6 +1557,7 @@ func (r *LogicalServerReconciler) handleDeleteOnPoweringOnToDelete(ctx context.C
 		if err = r.osReleaseRequest(ctx, *ls.Status.MaasMachineID, *ls.Status.Location); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to request OS release: %w", err)
 		}
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "ReleasingOS", "Reconciling", "Started OS release")
 	}
 
 	ls.Status.State = rpmv1.LogicalServerStateReleasing
@@ -1461,6 +1580,7 @@ func (r *LogicalServerReconciler) handleDeleteOnReleasing(ctx context.Context, l
 		if err = r.osReleaseRequest(ctx, *ls.Status.MaasMachineID, *ls.Status.Location); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to request OS release: %w", err)
 		}
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "ReleasingOS", "Reconciling", "Started OS release")
 		return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 	} else if machineInfo.StatusName != cl.PAPIMachineStatusReady && machineInfo.StatusName != cl.PAPIMachineStatusNew {
 		// in case of VM the machine status will be "New", otherwise it will be "Ready"
@@ -1496,7 +1616,7 @@ func (r *LogicalServerReconciler) handleDeleteOnReleased(ctx context.Context, ls
 		}
 	}
 
-	r.Recorder.Eventf(ls, corev1.EventTypeNormal, "DeletingServer", "Started server deletion")
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "DeletingServer", "Reconciling", "Started server deletion")
 	ls.Status.State = rpmv1.LogicalServerStateDeleting
 	return ctrl.Result{}, nil
 }
@@ -1567,7 +1687,7 @@ func (r *LogicalServerReconciler) handleDeleteOnDeleted(ctx context.Context, ls 
 			}
 			log.Info("cdi machine already deleted")
 		}
-		r.Recorder.Eventf(ls, corev1.EventTypeNormal, "DeletingComposedServer", "Started deleting composed server")
+		r.Recorder.Eventf(ls, nil, corev1.EventTypeNormal, "DeletingComposedServer", "Reconciling", "Started deleting composed server")
 		ls.Status.State = rpmv1.LogicalServerStateDeletingComposedServer
 		return ctrl.Result{}, nil
 
@@ -2183,6 +2303,7 @@ func (r *LogicalServerReconciler) existsSecuringCdiResource(
 		switch otherLs.Status.State {
 		case rpmv1.LogicalServerStateDecided,
 			rpmv1.LogicalServerStateCreatingComposedServer,
+			rpmv1.LogicalServerStateDRDecided,
 			rpmv1.LogicalServerStateDRReconfiguring:
 			return otherLs, nil
 		}
@@ -2405,6 +2526,10 @@ func (r *LogicalServerReconciler) sumVMResourcesAndCheckConflict(ctx context.Con
 
 		ls, err := r.getLogicalServer(ctx, namespace, name)
 		if err != nil {
+			if apierrors.IsNotFound(err) {
+				// the VM LogicalServer no longer exists, skip it
+				continue
+			}
 			return 0, 0, 0, false, fmt.Errorf("failed to get logical server: %w", err)
 		}
 
@@ -3501,7 +3626,7 @@ func (r *LogicalServerReconciler) networkUpdateRequest(ctx context.Context, ls *
 }
 
 func (r *LogicalServerReconciler) kubeadmJoinRequest(ctx context.Context, systemID string,
-	tliRef *corev1.ObjectReference, location string) error {
+	tliRef *corev1.ObjectReference, nwInterfaces []rpmv1.NWInterface, location string) error {
 	// list control plane logical servers in the tenant logical infra
 	cpLSs, err := r.listControlPlanes(ctx, tliRef)
 	if err != nil {
@@ -3521,9 +3646,16 @@ func (r *LogicalServerReconciler) kubeadmJoinRequest(ctx context.Context, system
 		return fmt.Errorf("no MaasMachineID found in control planes in TenantLogicalInfra: %+v", tliRef)
 	}
 
+	// find CNI network interface to get IP address for kubeadm join request
+	cniIface := findStatusNWInterfaceByType(nwInterfaces, rpmv1.NWTypeCNI)
+	if cniIface == nil || cniIface.IPAddress == nil {
+		return fmt.Errorf("CNI IP address is not set in logical server's status: %+v", nwInterfaces)
+	}
+
 	req := &protomaas.KubeadmJoinRequest{
 		SystemId:   systemID,
 		CpSystemId: cpSystemIDs,
+		NodeIp:     *cniIface.IPAddress,
 	}
 	return doMaasRequest(ctx, req, (*cl.MaasClient).KubeadmJoin, location, r.PhysicalInfraClients)
 }
@@ -3621,7 +3753,7 @@ func (r *LogicalServerReconciler) vlanAddRequest(ctx context.Context, ls *rpmv1.
 		tVlan := &model.TVlan{
 			NwPortID:    stIface.NWSwitchPortID,
 			VlanID:      *vlanID,
-			ClusterName: makeClusterNameFromRef(getCurrentTliRef(ls)),
+			ClusterName: makeClusterNameFromRef(tliRef),
 			NwType:      vlanNWType,
 		}
 		if err := dbCreateOrUpdateVlan(ctx, tVlan); err != nil {
@@ -4361,7 +4493,7 @@ func (r *LogicalServerReconciler) recordEventWarningFromError(ls *rpmv1.LogicalS
 		reason = "ReconcileFailed"
 		message = err.Error()
 	}
-	r.Recorder.Event(ls, corev1.EventTypeWarning, reason, message)
+	r.Recorder.Eventf(ls, nil, corev1.EventTypeWarning, reason, "Reconciling", message)
 }
 
 // dbFindTenant retrieves a tenant by cluster name.
@@ -4944,59 +5076,116 @@ type gpuReconfParamWithID struct {
 	gpuID *rpmv1.CdiResourceIdentity // nil if Operation is "remove"
 }
 
-// buildGPUReconfigurationParams builds the parameters for GPU reconfiguration.
-// based on the changes between oldSpec and newSpec.
-// It returns the list of ResourceModifyRequests and GPU IDs to be added.
-func (r *LogicalServerReconciler) buildGPUReconfigurationParams(ctx context.Context,
-	oldSpec, newSpec *rpmv1.GPUSpec, gpuIDs []rpmv1.CdiResourceIdentity, tCdi *model.TCdi,
-) ([]gpuReconfParamWithID, error) {
-	switch compareResult := CompareGPUSpec(oldSpec, newSpec); compareResult {
+// searchGPUsToReserve plans the GPUs to be added during a reconfiguration based on the
+// precomputed `compareResult` from CompareGPUSpec(oldSpec, newSpec) and selects unused
+// GPUs from the CDI resource pool. It returns the identities of GPUs that should be
+// reserved (persisted into .Status.AppliedSpec.SelectedCdiResource.GPUs) so that the
+// actual cdiCardScalingRequest can be issued idempotently later by
+// commitGPUReconfiguration.
+//
+// Returns nil if no GPUs need to be added (e.g., Remove-only reconfigurations). Remove
+// operations are not part of the reservation because they can be re-derived from the
+// spec diff in commit phase.
+func (r *LogicalServerReconciler) searchGPUsToReserve(ctx context.Context,
+	oldSpec, newSpec *rpmv1.GPUSpec, compareResult SpecCompareResult, tCdi *model.TCdi,
+) ([]rpmv1.CdiResourceIdentity, error) {
+	var numToAdd int
+	switch compareResult {
 	case SpecNumIncreased:
-		// Requested GPU addition, calculate the number of GPUs to add
-		// old: may be nil, new: not nil
-		var numToAdd int
+		// Requested GPU addition. old: may be nil, new: not nil
 		if oldSpec != nil {
 			numToAdd = int(newSpec.Num) - int(oldSpec.Num)
 		} else {
 			numToAdd = int(newSpec.Num)
 		}
-		// build parameters for adding GPUs
-		return r.buildGPUAddParams(ctx, newSpec.Model, numToAdd, tCdi)
+
+	case SpecAssignmentRemoved:
+		// Requested GPU replacement (same Num, some assignments removed).
+		// old: not nil, new: not nil
+		numToAdd = len(oldSpec.Assignments) - len(newSpec.Assignments)
+
+	case SpecNumDecreased, SpecNumDecreasedAndAssignmentRemoved:
+		// Remove-only: no GPUs to reserve.
+		return nil, nil
+
+	default:
+		// should not reach here.
+		// specCompareResultEqual is not the case because we checked to prevent transitioning
+		// to this state (DRPoweredOff) in Detached state.
+		return nil, fmt.Errorf("unsupported GPU spec change: %s, old=%+v, new=%+v",
+			compareResult.String(), oldSpec, newSpec)
+	}
+
+	if numToAdd <= 0 {
+		return nil, nil
+	}
+	return r.searchUnusedGPUs(ctx, newSpec.Model, numToAdd, tCdi)
+}
+
+// searchUnusedGPUs queries the CDI resource pool for `num` unused GPUs of the given
+// model and returns their identities. The caller is expected to persist these IDs
+// as a reservation in .Status.AppliedSpec.SelectedCdiResource.GPUs.
+func (r *LogicalServerReconciler) searchUnusedGPUs(ctx context.Context, gpuModel string, num int,
+	tCdi *model.TCdi,
+) ([]rpmv1.CdiResourceIdentity, error) {
+	serverSpec := &rpmv1.ServerSpec{
+		GPU: &rpmv1.GPUSpec{
+			Model: gpuModel,
+			Num:   int32(num), //nolint:gosec // int32 conversion is safe here
+		},
+	}
+	reqNum := requiredCdiResourceNum{gpu: num} // only GPU is required here
+	cdiResource, err := r.searchCdiDevices(ctx, serverSpec, reqNum, tCdi)
+	if err != nil {
+		return nil, fmt.Errorf("failed to select CDI resource for adding GPUs: model=%s, num=%d: %w",
+			gpuModel, num, err)
+	}
+	if len(cdiResource.devices.GPUs) != num {
+		// should not happen
+		return nil, fmt.Errorf("selected GPU count mismatch: expected=%d, got=%d",
+			num, len(cdiResource.devices.GPUs))
+	}
+	return cdiResource.devices.GPUs, nil
+}
+
+// buildGPUReconfigurationParams builds the parameters for GPU reconfiguration from a
+// previously persisted reservation. This does NOT query the CDI resource pool: Add
+// operations use the GPU IDs that were appended to gpuIDs by reserveCdiGPUs
+// (via searchGPUsToReserve), and Remove operations are re-derived from the spec diff.
+//
+// gpuIDs is .Status.AppliedSpec.SelectedCdiResource.GPUs, which contains both the GPUs
+// already attached to the machine (matching oldSpec.Assignments) AND the reserved-but-
+// not-yet-attached GPUs added during the Reserve phase. The reserved Add GPU IDs are
+// computed as the entries in gpuIDs whose UUID is not present in oldSpec.Assignments.
+func (r *LogicalServerReconciler) buildGPUReconfigurationParams(oldSpec, newSpec *rpmv1.GPUSpec,
+	gpuIDs []rpmv1.CdiResourceIdentity,
+) ([]gpuReconfParamWithID, error) {
+	switch compareResult := CompareGPUSpec(oldSpec, newSpec); compareResult {
+	case SpecNumIncreased:
+		return r.buildGPUAddParamsFromReservation(oldSpec, gpuIDs), nil
 
 	case SpecNumDecreased:
 		// Requested GPU removal with decreasing Num or removing whole GPU spec.
-		// old: not nil, new: may be nil
 		var numToRemove int
 		if newSpec != nil {
 			numToRemove = int(oldSpec.Num) - int(newSpec.Num)
 		} else {
 			numToRemove = int(oldSpec.Num)
 		}
-		// build parameters for removing GPUs by number
 		return r.buildGPURemoveParamsByNum(oldSpec, numToRemove, gpuIDs)
 
 	case SpecNumDecreasedAndAssignmentRemoved:
 		// Requested GPU removal with assignment removal.
-		// old: not nil, new: not nil
-		// build parameters for removing GPUs by assignment
 		return r.buildGPURemoveParamsByAssignments(oldSpec, newSpec, gpuIDs)
 
 	case SpecAssignmentRemoved:
 		// Requested GPU assignment removal without changing the number of GPUs,
 		// thus GPU replacement is intended.
-		// old: not nil, new: not nil
-		// build parameters for removing GPUs by assignment
 		removeParams, err := r.buildGPURemoveParamsByAssignments(oldSpec, newSpec, gpuIDs)
 		if err != nil {
 			return nil, err
 		}
-		// build parameters for adding GPUs
-		numToAdd := len(oldSpec.Assignments) - len(newSpec.Assignments)
-		addParams, err := r.buildGPUAddParams(ctx, newSpec.Model, numToAdd, tCdi)
-		if err != nil {
-			return nil, err
-		}
-		// combine remove and add parameters
+		addParams := r.buildGPUAddParamsFromReservation(oldSpec, gpuIDs)
 		return append(removeParams, addParams...), nil
 
 	default:
@@ -5008,40 +5197,32 @@ func (r *LogicalServerReconciler) buildGPUReconfigurationParams(ctx context.Cont
 	}
 }
 
-// buildGPUAddParams builds the parameters for adding GPUs.
-func (r *LogicalServerReconciler) buildGPUAddParams(ctx context.Context, gpuModel string, numToAdd int,
-	tCdi *model.TCdi) ([]gpuReconfParamWithID, error) {
-	// select GPUs from CDI resource pool
-	serverSpec := &rpmv1.ServerSpec{
-		GPU: &rpmv1.GPUSpec{
-			Model: gpuModel,
-			Num:   int32(numToAdd), //nolint:gosec // int32 conversion is safe here
-		},
+// buildGPUAddParamsFromReservation builds Add ResourceModifyRequests from GPU IDs
+// reserved in .Status.AppliedSpec.SelectedCdiResource.GPUs by reserveCdiGPUs.
+// The reserved entries are those in gpuIDs whose UUID is not present in oldSpec.Assignments.
+func (*LogicalServerReconciler) buildGPUAddParamsFromReservation(oldSpec *rpmv1.GPUSpec,
+	gpuIDs []rpmv1.CdiResourceIdentity,
+) []gpuReconfParamWithID {
+	appliedUUIDs := map[string]struct{}{}
+	if oldSpec != nil {
+		for _, a := range oldSpec.Assignments {
+			appliedUUIDs[a.UUID] = struct{}{}
+		}
 	}
-	reqNum := requiredCdiResourceNum{gpu: numToAdd} // only GPU is required here
-	cdiResource, err := r.searchCdiDevices(ctx, serverSpec, reqNum, tCdi)
-	if err != nil {
-		return nil, fmt.Errorf("failed to select CDI resource for adding GPUs: model=%s, num=%d: %w",
-			gpuModel, numToAdd, err)
-	}
-	if len(cdiResource.devices.GPUs) != numToAdd {
-		// should not happen
-		return nil, fmt.Errorf("selected GPU count mismatch: expected=%d, got=%d",
-			numToAdd, len(cdiResource.devices.GPUs))
-	}
-
-	// build parameters for adding GPUs
 	var params []gpuReconfParamWithID
-	for _, gpu := range cdiResource.devices.GPUs {
+	for _, id := range gpuIDs {
+		if _, ok := appliedUUIDs[id.UUID]; ok {
+			continue
+		}
 		params = append(params, gpuReconfParamWithID{
 			param: &protocdi.ResourceModifyRequests{
 				Op:           cl.PAPICdiCardScalingOpAdd,
-				ResourceName: gpu.Name,
+				ResourceName: id.Name,
 			},
-			gpuID: &gpu,
+			gpuID: &id,
 		})
 	}
-	return params, nil
+	return params
 }
 
 // buildGPURemoveParamsByNum builds the parameters for removing GPUs by changing number.
@@ -5212,6 +5393,15 @@ func getAppliedGPUSpecRequired(ls *rpmv1.LogicalServer) (*rpmv1.GPUSpec, error) 
 	}
 	// no required GPU spec found, return nil
 	return nil, nil
+}
+
+func findStatusNWInterfaceByType(ifaces []rpmv1.NWInterface, nwType rpmv1.NWType) *rpmv1.NWInterface {
+	for i := range ifaces {
+		if ifaces[i].Type == nwType {
+			return &ifaces[i]
+		}
+	}
+	return nil
 }
 
 func (r *LogicalServerReconciler) getLogicalServer(ctx context.Context, namespace, name string) (

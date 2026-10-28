@@ -105,6 +105,14 @@ spec:
         - key: "node-role.kubernetes.io/control-plane"
           operator: "Exists"
           effect: "NoSchedule"
+      resources:
+        requests:
+          memory: 8Gi
+        limits:
+          memory: 12Gi
+      extraEnv:
+        - name: GOMEMLIMIT
+          value: 10GiB
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

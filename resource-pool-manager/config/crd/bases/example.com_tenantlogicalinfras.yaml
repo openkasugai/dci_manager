@@ -299,10 +299,31 @@ spec:
                     properties:
                       cidrBlock:
                         description: CidrBlock is the CIDR block of the network.
+                        pattern: ^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[1-2]?[0-9])$
                         type: string
+                      ipAddressRange:
+                        description: IPAddressRange is the range of IP addresses to
+                          be used within the CIDR block.
+                        properties:
+                          end:
+                            description: End is the ending IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                          start:
+                            description: Start is the starting IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                        required:
+                        - end
+                        - start
+                        type: object
                       vlanID:
                         description: VlanID is the VLAN ID of the network.
                         format: int32
+                        maximum: 4094
+                        minimum: 1
                         type: integer
                     required:
                     - cidrBlock
@@ -313,10 +334,31 @@ spec:
                     properties:
                       cidrBlock:
                         description: CidrBlock is the CIDR block of the network.
+                        pattern: ^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[1-2]?[0-9])$
                         type: string
+                      ipAddressRange:
+                        description: IPAddressRange is the range of IP addresses to
+                          be used within the CIDR block.
+                        properties:
+                          end:
+                            description: End is the ending IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                          start:
+                            description: Start is the starting IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                        required:
+                        - end
+                        - start
+                        type: object
                       vlanID:
                         description: VlanID is the VLAN ID of the network.
                         format: int32
+                        maximum: 4094
+                        minimum: 1
                         type: integer
                     required:
                     - cidrBlock
@@ -327,10 +369,31 @@ spec:
                     properties:
                       cidrBlock:
                         description: CidrBlock is the CIDR block of the network.
+                        pattern: ^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[1-2]?[0-9])$
                         type: string
+                      ipAddressRange:
+                        description: IPAddressRange is the range of IP addresses to
+                          be used within the CIDR block.
+                        properties:
+                          end:
+                            description: End is the ending IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                          start:
+                            description: Start is the starting IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                        required:
+                        - end
+                        - start
+                        type: object
                       vlanID:
                         description: VlanID is the VLAN ID of the network.
                         format: int32
+                        maximum: 4094
+                        minimum: 1
                         type: integer
                     required:
                     - cidrBlock
@@ -341,20 +404,36 @@ spec:
                     properties:
                       cidrBlock:
                         description: CidrBlock is the CIDR block of the network.
+                        pattern: ^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(3[0-2]|[1-2]?[0-9])$
                         type: string
+                      ipAddressRange:
+                        description: IPAddressRange is the range of IP addresses to
+                          be used within the CIDR block.
+                        properties:
+                          end:
+                            description: End is the ending IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                          start:
+                            description: Start is the starting IP address of the range.(ipv4
+                              format)
+                            format: ipv4
+                            type: string
+                        required:
+                        - end
+                        - start
+                        type: object
                       vlanID:
                         description: VlanID is the VLAN ID of the network.
                         format: int32
+                        maximum: 4094
+                        minimum: 1
                         type: integer
                     required:
                     - cidrBlock
                     - vlanID
                     type: object
-                required:
-                - appData
-                - cni
-                - host
-                - manager
                 type: object
               state:
                 default: ""

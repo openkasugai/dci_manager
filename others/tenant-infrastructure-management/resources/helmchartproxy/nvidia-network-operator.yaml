@@ -9,12 +9,13 @@ spec:
       network: enabled
   repoURL: https://helm.ngc.nvidia.com/nvidia
   chartName: network-operator
-  version: v25.7.0
+  releaseName: network-operator
+  version: v26.4.1
   namespace: nvidia-network-operator
   options:
-   wait: true
-   install:
-     createNamespace: true
+    wait: true
+    install:
+      createNamespace: true
   valuesTemplate: |-
     sriovNetworkOperator:
       enabled: true

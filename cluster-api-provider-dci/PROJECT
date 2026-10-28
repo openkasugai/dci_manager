@@ -5,8 +5,6 @@
 domain: infrastructure.cluster.x-k8s.io
 layout:
 - go.kubebuilder.io/v4
-plugins:
-  helm.kubebuilder.io/v1-alpha: {}
 projectName: cluster-api-provider-dci
 repo: cluster-api-provider-dci
 resources:

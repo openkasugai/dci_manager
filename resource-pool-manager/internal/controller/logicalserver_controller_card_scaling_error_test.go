@@ -1,17 +1,3 @@
-// Copyright 2026 NTT, Inc.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package controller
 
 import (
@@ -1080,144 +1066,6 @@ var _ = Describe("Repeated error handling and idempotency for card scaling", fun
 					"worker1", "failed to retrieve resource information")
 			})
 
-			By("executing reconcile loop - Add: DRPoweredOff (CardScalingRequest error)", func() {
-				ctrlMock = gomock.NewController(GinkgoT())
-				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
-
-				expectedRequestResourceList := &protocdi.ResourceListRequest{
-					ProductInfo:    defaultCdiProductInfo(),
-					CdiInfo:        CdiInfoForCdi1(),
-					GroupName:      "grp1",
-					ExtraParameter: defaultCdiExtraParameter(),
-				}
-				returnResponseResourceList := &protocdi.ResourceListReply{
-					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
-					Data: `{
-						"resources": [{
-							"res_uuid": "10000000-00000000-00000000-00000001",
-							"res_type": "compute",
-							"res_name": "server1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000001",
-							"res_type": "storage",
-							"res_name": "storage1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000002",
-							"res_type": "storage",
-							"res_name": "storage2",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000003",
-							"res_type": "storage",
-							"res_name": "storage3",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000004",
-							"res_type": "storage",
-							"res_name": "storage4",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "20000000-00000000-00000000-00000005",
-							"res_type": "storage",
-							"res_name": "storage5",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000001",
-							"res_type": "gpu",
-							"res_name": "gpu1",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000002",
-							"res_type": "gpu",
-							"res_name": "gpu2",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000003",
-							"res_type": "gpu",
-							"res_name": "gpu3",
-							"res_status": 4,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000004",
-							"res_type": "gpu",
-							"res_name": "gpu4",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "30000000-00000000-00000000-00000005",
-							"res_type": "gpu",
-							"res_name": "gpu5",
-							"res_status": 3,
-							"res_op_status": "0"
-						},{
-							"res_uuid": "40000000-00000000-00000000-00000001",
-							"res_type": "network",
-							"res_name": "nic1",
-							"res_status": 4,
-							"res_op_status": "0"
-						}]}`,
-				}
-				registerCdiResourceListExpectation(ctx, cdiclient, expectedRequestResourceList, returnResponseResourceList)
-
-				expectedRequestResourceShow1 := &protocdi.ResourceShowRequest{
-					ProductInfo:    defaultCdiProductInfo(),
-					CdiInfo:        CdiInfoForCdi1(),
-					ResourceName:   "gpu4",
-					ExtraParameter: defaultCdiExtraParameter(),
-				}
-				returnResponseResourceShow1 := &protocdi.ResourceShowReply{
-					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_SUCCESS),
-					Data: `{
-						"res_uuid": "30000000-00000000-00000000-00000004",
-						"res_type": "gpu",
-						"res_name": "gpu4",
-						"res_status": 3,
-						"res_op_status": "0",
-						"resspecs": [{
-							"resspec_uuid": "30000000-00000000-00000000-00000004",
-							"resspec_productname": "gpu",
-							"resspec_model": "H100",
-							"resspec_vendor": "NVIDIA"
-						}]}`,
-				}
-				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
-
-				expectedRequestCardScaling := &protocdi.CardScalingRequest{
-					ProductInfo: defaultCdiProductInfo(),
-					CdiInfo:     CdiInfoForCdi1(),
-					GroupName:   "grp1",
-					MachineName: "machine1",
-					ResourceModifyRequests: []*protocdi.ResourceModifyRequests{
-						{Op: "add", ResourceName: "gpu4"},
-					},
-					ExtraParameter: defaultCdiExtraParameter(),
-				}
-				returnResponseCardScaling := &protocdi.CardScalingReply{
-					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_ERROR),
-					ErrorMessage: `{
-						"errorCode": 13,
-						"detailCode": 81,
-						"message": "Invalid maas response"
-					}`,
-				}
-				registerCdiCardScalingExpectation(ctx, cdiclient, expectedRequestCardScaling, returnResponseCardScaling)
-
-				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
-
-				executeReconcileAndCheckError(ctx, k8sClient, controllerReconciler,
-					"worker1", "failed to scale GPU cards")
-			})
-
 			By("executing reconcile loop - Composed2: Initial ", func() {
 				var ls = &rpmv1.LogicalServer{
 					TypeMeta: metav1.TypeMeta{
@@ -1623,6 +1471,82 @@ var _ = Describe("Repeated error handling and idempotency for card scaling", fun
 				}
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
 
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				wrappedClient.errorMode = patchErrorOnStatusPatch
+				executeReconcileAndCheckError(ctx, k8sClient, controllerReconciler,
+					"worker1", simulatedStatusPatchError)
+
+				expLs.Status.State = rpmv1.LogicalServerStateDRDecided
+				expLs.Status.AppliedSpec.SelectedCdiResource = &rpmv1.SelectedCdiResourceData{
+					GPUs: []rpmv1.CdiResourceIdentity{
+						{
+							Name:    "gpu1",
+							ResUUID: "30000000-00000000-00000000-00000001",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a12",
+						}, {
+							Name:    "gpu2",
+							ResUUID: "30000000-00000000-00000000-00000002",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a13",
+						}, {
+							Name:    "gpu3",
+							ResUUID: "30000000-00000000-00000000-00000003",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a14",
+						}, {
+							Name:    "gpu4",
+							ResUUID: "30000000-00000000-00000000-00000004",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a15",
+						},
+					},
+				}
+				executeReconcileAndCheckExpect(ctx, k8sClient, controllerReconciler,
+					"worker1", expLs)
+			})
+
+			By("executing reconcile loop - Add: DRDecided (DB error: t_cdi)", func() {
+				addDBErrorCallback(testDB, injectionNameQuery, operationQuery, errorMessageQuery, 1, dbFilterByModelType(&model.TCdi{}))
+				defer func() {
+					removeDBErrorCallback(testDB, injectionNameQuery, operationQuery)
+				}()
+
+				executeReconcileAndCheckError(ctx, k8sClient, controllerReconciler,
+					"worker1", "failed to find CDI management")
+			})
+
+			By("executing reconcile loop - Add: DRDecided (CardScalingRequest error)", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
+
+				expectedRequestCardScaling := &protocdi.CardScalingRequest{
+					ProductInfo: defaultCdiProductInfo(),
+					CdiInfo:     CdiInfoForCdi1(),
+					GroupName:   "grp1",
+					MachineName: "machine1",
+					ResourceModifyRequests: []*protocdi.ResourceModifyRequests{
+						{Op: "add", ResourceName: "gpu4"},
+					},
+					ExtraParameter: defaultCdiExtraParameter(),
+				}
+				returnResponseCardScaling := &protocdi.CardScalingReply{
+					Result: func(i protocommon.ResultCode) *protocommon.ResultCode { return &i }(protocommon.ResultCode_ERROR),
+					ErrorMessage: `{
+						"errorCode": 13,
+						"detailCode": 81,
+						"message": "Invalid maas response"
+					}`,
+				}
+				registerCdiCardScalingExpectation(ctx, cdiclient, expectedRequestCardScaling, returnResponseCardScaling)
+
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				executeReconcileAndCheckError(ctx, k8sClient, controllerReconciler,
+					"worker1", "failed to scale GPU cards")
+			})
+
+			By("executing reconcile loop - Add: DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
+
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
 					CdiInfo:     CdiInfoForCdi1(),
@@ -1661,27 +1585,6 @@ var _ = Describe("Repeated error handling and idempotency for card scaling", fun
 							{UUID: "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a13"},
 							{UUID: "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a14"},
 							{UUID: "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a15"},
-						},
-					},
-				}
-				expLs.Status.AppliedSpec.SelectedCdiResource = &rpmv1.SelectedCdiResourceData{
-					GPUs: []rpmv1.CdiResourceIdentity{
-						{
-							Name:    "gpu1",
-							ResUUID: "30000000-00000000-00000000-00000001",
-							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a12",
-						}, {
-							Name:    "gpu2",
-							ResUUID: "30000000-00000000-00000000-00000002",
-							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a13",
-						}, {
-							Name:    "gpu3",
-							ResUUID: "30000000-00000000-00000000-00000003",
-							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a14",
-						}, {
-							Name:    "gpu4",
-							ResUUID: "30000000-00000000-00000000-00000004",
-							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a15",
 						},
 					},
 				}
@@ -2322,6 +2225,16 @@ var _ = Describe("Repeated error handling and idempotency for card scaling", fun
 			})
 
 			By("executing reconcile loop - Remove(UUID): DRPoweredOff", func() {
+				wrappedClient.errorMode = patchErrorOnStatusPatch
+				executeReconcileAndCheckError(ctx, k8sClient, controllerReconciler,
+					"worker1", simulatedStatusPatchError)
+
+				expLs.Status.State = rpmv1.LogicalServerStateDRDecided
+				executeReconcileAndCheckExpect(ctx, k8sClient, controllerReconciler,
+					"worker1", expLs)
+			})
+
+			By("executing reconcile loop - Remove(UUID): DRDecided", func() {
 				ctrlMock = gomock.NewController(GinkgoT())
 				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
@@ -2347,6 +2260,11 @@ var _ = Describe("Repeated error handling and idempotency for card scaling", fun
 					"worker1", simulatedStatusPatchError)
 
 				expLs.Status.State = rpmv1.LogicalServerStateDRReconfiguring
+				expLs.Spec.ServerSpec.GPU.Assignments = []rpmv1.GPUAssignment{
+					{UUID: "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a12"},
+					{UUID: "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a14"},
+					{UUID: "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a15"},
+				}
 				expLs.Status.AppliedSpec.ServerSpec.GPUs = []rpmv1.AppliedGPUSpec{
 					{
 						Model:    "H100",
@@ -2795,6 +2713,16 @@ var _ = Describe("Repeated error handling and idempotency for card scaling", fun
 			})
 
 			By("executing reconcile loop - Remove(Num): DRPoweredOff", func() {
+				wrappedClient.errorMode = patchErrorOnStatusPatch
+				executeReconcileAndCheckError(ctx, k8sClient, controllerReconciler,
+					"worker1", simulatedStatusPatchError)
+
+				expLs.Status.State = rpmv1.LogicalServerStateDRDecided
+				executeReconcileAndCheckExpect(ctx, k8sClient, controllerReconciler,
+					"worker1", expLs)
+			})
+
+			By("executing reconcile loop - Remove(Num): DRDecided", func() {
 				ctrlMock = gomock.NewController(GinkgoT())
 				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
@@ -3370,6 +3298,38 @@ var _ = Describe("Repeated error handling and idempotency for card scaling", fun
 						}]}`,
 				}
 				registerCdiResourceShowExpectation(ctx, cdiclient, expectedRequestResourceShow1, returnResponseResourceShow1)
+
+				setCdiClient(controllerReconciler, defaultPhysicalInfraID, cdiclient)
+
+				wrappedClient.errorMode = patchErrorOnStatusPatch
+				executeReconcileAndCheckError(ctx, k8sClient, controllerReconciler,
+					"worker1", simulatedStatusPatchError)
+
+				expLs.Status.State = rpmv1.LogicalServerStateDRDecided
+				expLs.Status.AppliedSpec.SelectedCdiResource = &rpmv1.SelectedCdiResourceData{
+					GPUs: []rpmv1.CdiResourceIdentity{
+						{
+							Name:    "gpu1",
+							ResUUID: "30000000-00000000-00000000-00000001",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a12",
+						}, {
+							Name:    "gpu3",
+							ResUUID: "30000000-00000000-00000000-00000003",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a14",
+						}, {
+							Name:    "gpu5",
+							ResUUID: "30000000-00000000-00000000-00000005",
+							UUID:    "GPU-3f9d2a4b-8c1e-4f6b-9b3a-2d7f8e6c9a16",
+						},
+					},
+				}
+				executeReconcileAndCheckExpect(ctx, k8sClient, controllerReconciler,
+					"worker1", expLs)
+			})
+
+			By("executing reconcile loop - Replace: DRDecided", func() {
+				ctrlMock = gomock.NewController(GinkgoT())
+				cdiclient := mockcdi.NewMockCdiClient(ctrlMock)
 
 				expectedRequestCardScaling := &protocdi.CardScalingRequest{
 					ProductInfo: defaultCdiProductInfo(),
