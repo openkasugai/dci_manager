@@ -7,7 +7,7 @@ certGenerator:
       effect: "NoSchedule"
 nginxGateway:
   image:
-    tag: 2.3.0
+    tag: 2.8.1
   productTelemetry:
     enable: false
   nodeSelector:

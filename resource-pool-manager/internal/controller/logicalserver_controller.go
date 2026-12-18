@@ -53,6 +53,10 @@ type LogicalServerReconciler struct {
 	DefaultOSType         rpmv1.OSType
 	DefaultCdiGrpName     string
 	ResourcePoolNamespace string
+	// SingleVMHostMode allows multiple control plane VMs of the same cluster and worker VMs
+	// to be placed on the same VM host. This disables redundancy and is intended only for
+	// small-scale verification environments.
+	SingleVMHostMode bool
 }
 
 // PhysicalInfraClientsType defines the gRPC clients for physical infrastructure services.
@@ -2474,7 +2478,7 @@ func isServerStatusNormal(ctx context.Context, ls *rpmv1.LogicalServer) (bool, e
 }
 
 // evaluateHostRoleForVM verifies host/VM role compatibility and whether the host role is decided.
-func (*LogicalServerReconciler) evaluateHostRoleForVM(hostLS, vmLS *rpmv1.LogicalServer) hostCapabilityType {
+func (r *LogicalServerReconciler) evaluateHostRoleForVM(hostLS, vmLS *rpmv1.LogicalServer) hostCapabilityType {
 	if hostLS.Status.AppliedSpec == nil {
 		if hostLS.Spec.Role == rpmv1.RoleTypeHostForVMControlPlane || hostLS.Spec.Role == rpmv1.RoleTypeHostForVMWorker {
 			return hostCapabilityUnknown
@@ -2482,13 +2486,17 @@ func (*LogicalServerReconciler) evaluateHostRoleForVM(hostLS, vmLS *rpmv1.Logica
 		return hostCapabilityInsufficient
 	}
 
+	isVMRoleControlPlane := vmLS.Spec.Role == rpmv1.RoleTypeControlPlane
+	isVMRoleWorker := vmLS.Spec.Role == rpmv1.RoleTypeWorker
 	switch hostLS.Status.AppliedSpec.Role {
 	case rpmv1.RoleTypeHostForVMControlPlane:
-		if vmLS.Spec.Role != rpmv1.RoleTypeControlPlane {
+		// in single VM host mode, worker VMs can also be placed on the host for control plane VMs
+		if !isVMRoleControlPlane && !(r.SingleVMHostMode && isVMRoleWorker) {
 			return hostCapabilityInsufficient
 		}
 	case rpmv1.RoleTypeHostForVMWorker:
-		if vmLS.Spec.Role != rpmv1.RoleTypeWorker {
+		// in single VM host mode, control plane VMs can also be placed on the host for worker VMs
+		if !isVMRoleWorker && !(r.SingleVMHostMode && isVMRoleControlPlane) {
 			return hostCapabilityInsufficient
 		}
 	default:
@@ -2514,7 +2522,7 @@ func (r *LogicalServerReconciler) sumVMResourcesAndCheckConflict(ctx context.Con
 		}
 
 		// check if there is already a control plane VM in the same cluster
-		if vmLS.Spec.Role == rpmv1.RoleTypeControlPlane &&
+		if !r.SingleVMHostMode && vmLS.Spec.Role == rpmv1.RoleTypeControlPlane &&
 			vm[objectKeyCluster] == makeClusterNameFromRef(vmLS.Spec.TenantLogicalInfraRef) {
 			return 0, 0, 0, true, nil
 		}

@@ -56,7 +56,7 @@ data:
     
           initContainers:
             - name: set-mig-config-once
-              image: docker.io/alpine/k8s:1.36.2
+              image: docker.io/alpine/k8s:1.36.6
               imagePullPolicy: IfNotPresent
               env:
                 - name: NODE_NAME
@@ -280,7 +280,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: watch-gpu-status-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/script/watch_gpu_status.sh"]
             volumeMounts:
               - name: script-volume

@@ -15,3 +15,5 @@ spec:
       kind: ConfigMap
     - name: kyverno-policy-config
       kind: ConfigMap
+    - name: temporal-config
+      kind: ConfigMap

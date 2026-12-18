@@ -264,12 +264,10 @@ data:
 
         kubectl apply -f /script/eventbus.yaml
 
-        MAX_RETRIES=10
         RETRY_INTERVAL=60  # seconds
-        retry_count=0
 
         log INFO "Waiting for statefulset/eventbus-default-js rollout..."
-        while [ $retry_count -lt $MAX_RETRIES ]; do
+        while true; do
           kubectl rollout status statefulset/eventbus-default-js \
           -n argo-events
 
@@ -281,11 +279,8 @@ data:
           fi
 
           log INFO "StatefulSet not found or rollout not complete. Retrying..."
-          ((retry_count++))
 
-          if [ $retry_count -lt $MAX_RETRIES ]; then
-            sleep $RETRY_INTERVAL
-          fi
+          sleep $RETRY_INTERVAL
         done
 
         log INFO "statefulset/eventbus-default-js is ready."
@@ -335,7 +330,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: argo-events-setup-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/script/deploy_argo-events_resource.sh"]
             volumeMounts:
               - name: script-volume

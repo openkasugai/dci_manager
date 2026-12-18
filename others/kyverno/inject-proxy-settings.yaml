@@ -196,7 +196,7 @@ spec:
               effect: "NoSchedule"
           containers:
           - name: inject-proxy-settings-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/script/inject_proxy_settings.sh"]
             volumeMounts:
               - name: script-volume

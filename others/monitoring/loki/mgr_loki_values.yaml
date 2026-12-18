@@ -1,5 +1,7 @@
 deploymentMode: SingleBinary
 loki:
+  image:
+    tag: 3.7.10
   analytics:
     reporting_enabled: false
   auth_enabled: false
@@ -58,6 +60,9 @@ chunksCache:
       operator: "Exists"
       effect: "NoSchedule"
 gateway:
+  image:
+    repository: nginx/nginx-unprivileged
+    tag: 1.30.8-alpine
   nodeSelector:
     node-role.kubernetes.io/control-plane: ""
   tolerations:
@@ -81,7 +86,8 @@ singleBinary:
   replicas: 3
   persistence:
     enabled: true
-    accessMode: ReadWriteOnce
+    accessMode: 
+      - ReadWriteOnce
     storageClass: nfs-client
   tolerations:
     - key: "node-role.kubernetes.io/control-plane"

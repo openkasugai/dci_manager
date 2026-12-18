@@ -216,7 +216,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: harbor-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/script/install_harbor.sh"]
             volumeMounts:
               - name: script-volume

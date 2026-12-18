@@ -199,7 +199,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: sriov-device-settings-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/script/sriov_device_setting.sh"]
             volumeMounts:
               - name: script-volume

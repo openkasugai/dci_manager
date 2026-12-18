@@ -5,7 +5,7 @@ controllerManager:
   container:
     image:
       repository: localhost/resource-pool-manager
-      tag: 1.0.0
+      tag: 1.1.0
     imagePullPolicy: IfNotPresent
     args:
       - "--leader-elect"
@@ -165,7 +165,7 @@ alertReceiver:
   container:
     image:
       repository: rpm-alert-receiver
-      tag: 1.0.0
+      tag: 1.1.0
     env:
       RESOURCE_POOL_NAMESPACE: dcirpm
     livenessProbe:

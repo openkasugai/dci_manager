@@ -1,0 +1,25 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: elastic-operator 
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  clusterSelector:
+    matchLabels:
+      monitoring: enabled
+  repoURL: https://helm.elastic.co
+  chartName: eck-operator
+  releaseName: elastic-operator 
+  version: 3.5.0
+  namespace: temporal
+  options:
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    installCRDs: true
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+    - key: "node-role.kubernetes.io/control-plane"
+      operator: "Exists"
+      effect: "NoSchedule"

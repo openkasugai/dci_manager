@@ -64,7 +64,7 @@ data:
         grafana:
           enabled: true
           image:
-            tag: 13.1.2
+            tag: 13.3.1
           adminUser: admin
           adminPassword: ******
           datasources:
@@ -232,7 +232,7 @@ data:
         grafana:
           enabled: true
           image:
-            tag: 13.1.2
+            tag: 13.3.1
           adminUser: admin
           adminPassword: ******
           sidecar:
@@ -383,19 +383,19 @@ data:
 
         helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 
-        helm pull prometheus-community/kube-prometheus-stack --version 88.1.5
+        helm pull prometheus-community/kube-prometheus-stack --version 93.4.0
 
         tar xzvf kube-prometheus-stack*.tgz -C /tmp
 
         yq -i eval-all '. as $item ireduce ({}; . * $item)' /tmp/kube-prometheus-stack/values.yaml /tmp/patch-a.yaml
 
-        helm upgrade --install prometheus prometheus-community/kube-prometheus-stack --version 88.1.5 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
+        helm upgrade --install prometheus prometheus-community/kube-prometheus-stack --version 93.4.0 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
 
         tar xzvf kube-prometheus-stack*.tgz -C /tmp
 
         yq -i eval-all '. as $item ireduce ({}; . * $item)' /tmp/kube-prometheus-stack/values.yaml /tmp/patch-b.yaml
 
-        helm upgrade --install prometheus-b prometheus-community/kube-prometheus-stack --version 88.1.5 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
+        helm upgrade --install prometheus-b prometheus-community/kube-prometheus-stack --version 93.4.0 -n prometheus -f /tmp/kube-prometheus-stack/values.yaml
 
         echo "Finish install_prometheus.sh"
 
@@ -417,7 +417,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: prometheus-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/script/install_prometheus.sh"]
             volumeMounts:
               - name: script-volume

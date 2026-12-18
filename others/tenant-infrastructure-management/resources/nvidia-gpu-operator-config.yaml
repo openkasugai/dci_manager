@@ -59,7 +59,7 @@ data:
             enabled: false
           repository: nvcr.io/nvidia
           image: driver
-          version: "595.91.07"
+          version: "595.112.07"
           rdma:
             enabled: true
           kernelModuleConfig:
@@ -247,7 +247,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: nvidia-gpu-operator-install-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/bin/sh","-c"]
             args: ["
             helm repo add nvidia https://helm.ngc.nvidia.com/nvidia && \

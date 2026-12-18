@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -13,7 +12,6 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/mock"
-	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1283,43 +1281,36 @@ func removeDBErrorCallback(testDB *testdb.TestDB, injectionName, operation strin
 	Expect(err).Should(Succeed())
 }
 
-// createCloudConfigConfigMap creates a cloud-config ConfigMap for VM hosts from file
+// testCloudConfigs is dummy cloud-config data for VM hosts and spare nodes used in tests.
+// Note: it does not contain any real credentials.
+const testCloudConfigs = `- server-type: host
+  location: dc1
+  body: |
+    #cloud-config
+    hostname: test-host-dc1
+- server-type: host
+  location: edge1
+  body: |
+    #cloud-config
+    hostname: test-host-edge1
+- server-type: spare
+  location: dc1
+  body: |
+    #cloud-config
+    hostname: test-spare-dc1
+`
+
+// createCloudConfigConfigMap creates a cloud-config ConfigMap for VM hosts and spare nodes
 //
 //nolint:unparam // namespace is kept for consistency
 func createCloudConfigConfigMap(ctx context.Context, k8sClient client.Client, namespace string) error {
-	// Read cloud-config.yaml file
-	cloudConfigPath := "../../config/samples/cloud-config.yaml"
-	data, err := os.ReadFile(cloudConfigPath)
-	if err != nil {
-		return err
-	}
-
-	// Parse YAML to extract cloud-configs data
-	var configMapDef map[string]any
-	if err := yaml.Unmarshal(data, &configMapDef); err != nil {
-		return err
-	}
-
-	// Extract data field from ConfigMap definition
-	dataField, ok := configMapDef["data"].(map[string]any)
-	if !ok {
-		return fmt.Errorf("invalid cloud-config.yaml structure: missing or invalid data field")
-	}
-
-	// Extract cloud-configs value
-	cloudConfigs, ok := dataField["cloud-configs"].(string)
-	if !ok {
-		return fmt.Errorf("invalid cloud-config.yaml structure: missing or invalid cloud-configs field")
-	}
-
-	// Create ConfigMap with extracted cloud-configs
 	configMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "cloud-config",
 			Namespace: namespace,
 		},
 		Data: map[string]string{
-			"cloud-configs": cloudConfigs,
+			"cloud-configs": testCloudConfigs,
 		},
 	}
 	return k8sClient.Create(ctx, configMap)

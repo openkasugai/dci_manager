@@ -1,0 +1,31 @@
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: k8ssandra-operator
+  namespace: ${TENANT_NAMESPACE}
+spec:
+  clusterSelector:
+    matchLabels:
+      monitoring: enabled
+  repoURL: https://helm.k8ssandra.io/stable
+  chartName: k8ssandra-operator
+  releaseName: k8ssandra-operator
+  version: 1.35.0
+  namespace: temporal
+  options:
+    install:
+      createNamespace: true
+  valuesTemplate: |
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+    - key: "node-role.kubernetes.io/control-plane"
+      operator: "Exists"
+      effect: "NoSchedule"
+    cass-operator:
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+      - key: "node-role.kubernetes.io/control-plane"
+        operator: "Exists"
+        effect: "NoSchedule"
