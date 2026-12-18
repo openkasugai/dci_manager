@@ -134,6 +134,7 @@ func run() int {
 	var resourcesPoolNamespace string
 	var ttlSecondsAfterCompleted int
 	var enableGRPCTLS bool
+	var singleVMHostMode bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -159,6 +160,9 @@ func run() int {
 		"The TTL (time-to-live) in seconds for DeviceAlert and MachineAlert resources after completion.")
 	flag.BoolVar(&enableGRPCTLS, "grpc-tls", true,
 		"If set, mTLS will be enabled for gRPC communication between physical infrastructure and resource pool manager")
+	flag.BoolVar(&singleVMHostMode, "single-vm-host-mode", false,
+		"If set, multiple control plane VMs of the same cluster and worker VMs can be placed on the same VM host. "+
+			"This disables control plane redundancy and is intended only for small-scale verification environments.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -380,7 +384,10 @@ func run() int {
 		}
 	}
 
-	err = setupLogicalServerController(mgr, piClients, config, resourcesPoolNamespace)
+	if singleVMHostMode {
+		setupLog.Info("WARNING: single VM host mode is enabled; control plane redundancy is not guaranteed")
+	}
+	err = setupLogicalServerController(mgr, piClients, config, resourcesPoolNamespace, singleVMHostMode)
 	if err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LogicalServer")
 		return 1
@@ -513,7 +520,7 @@ func connectDatabase(ctx context.Context, mgr manager.Manager, dbConfig *configD
 // setupLogicalServerController sets up the LogicalServer controller by one line.
 func setupLogicalServerController(mgr manager.Manager,
 	physicalInfraClients map[int32]controller.PhysicalInfraClientsType,
-	cfg *managerConfig, resourcesPoolNamespace string) error {
+	cfg *managerConfig, resourcesPoolNamespace string, singleVMHostMode bool) error {
 	return (&controller.LogicalServerReconciler{
 		Client:               mgr.GetClient(),
 		Scheme:               mgr.GetScheme(),
@@ -527,6 +534,7 @@ func setupLogicalServerController(mgr manager.Manager,
 		},
 		DefaultCdiGrpName:     cfg.Default.CdiGrpName,
 		ResourcePoolNamespace: resourcesPoolNamespace,
+		SingleVMHostMode:      singleVMHostMode,
 	}).SetupWithManager(mgr)
 }
 

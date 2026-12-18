@@ -23,304 +23,830 @@ data:
       - kind: ServiceAccount
         name: temporal-service-account
         namespace: temporal
+  k8ssandra-cluster.yaml: |
+    apiVersion: k8ssandra.io/v1alpha1
+    kind: K8ssandraCluster
+    metadata:
+      name: temporal-cassandra
+      namespace: temporal
+    spec:
+      auth: true
+      cassandra:
+        serverVersion: "5.0.9"
+        softPodAntiAffinity: false
+        tolerations:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+        config:
+          cassandraYaml:
+            num_tokens: 4
+          jvmOptions:
+            heap_initial_size: 1Gi
+            heap_max_size: 1Gi
+        storageConfig:
+          cassandraDataVolumeClaimSpec:
+            storageClassName: nfs-client
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 10Gi
+        datacenters:
+          - metadata:
+              name: dc1
+            size: 3
+            racks:
+              - name: rack1
+                nodeAffinityLabels:
+                  node-role.kubernetes.io/control-plane: ""
+  elasticsearch.yaml: |
+    apiVersion: elasticsearch.k8s.elastic.co/v1
+    kind: Elasticsearch
+    metadata:
+      name: temporal-elasticsearch
+      namespace: temporal
+    spec:
+      version: 8.19.26
+      volumeClaimDeletePolicy: DeleteOnScaledownOnly
+      nodeSets:
+        - name: default
+          count: 2
+          config:
+            node.store.allow_mmap: false
+          podTemplate:
+            spec:
+              nodeSelector:
+                node-role.kubernetes.io/control-plane: ""
+              tolerations:
+                - key: node-role.kubernetes.io/control-plane
+                  operator: Exists
+                  effect: NoSchedule
+              affinity:
+                podAntiAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    - labelSelector:
+                        matchExpressions:
+                          - key: elasticsearch.k8s.elastic.co/cluster-name
+                            operator: In
+                            values:
+                              - temporal-elasticsearch
+                      topologyKey: kubernetes.io/hostname
+              containers:
+                - name: elasticsearch
+                  resources:
+                    requests:
+                      memory: 2Gi
+                    limits:
+                      memory: 2Gi
+          volumeClaimTemplates:
+            - metadata:
+                name: elasticsearch-data
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 30Gi
+                storageClassName: nfs-client
   temporal-config.yaml: |
     apiVersion: v1
     kind: ConfigMap
     metadata:
       name: temporal-config
       namespace: temporal
-    data:
-      temporal_cluter_role.yaml: |
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: ClusterRole
-        metadata:
-          name: temporal-k8s-monitor
-        rules:
-        # Pods
-        - apiGroups: [""]
-          resources: ["pods"]
-          verbs: ["get", "list", "watch"]
-        # ResourceClaims (DRA)
-        - apiGroups: ["resource.k8s.io"]
-          resources: ["resourceclaims"]
-          verbs: ["get", "list", "watch"]
-
-      temporal_cluter_role_binding.yaml: |
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: ClusterRoleBinding
-        metadata:
-          name: temporal-k8s-monitor
-        subjects:
-        - kind: ServiceAccount
-          name: default
-          namespace: temporal
-        roleRef:
-          kind: ClusterRole
-          name: temporal-k8s-monitor
-          apiGroup: rbac.authorization.k8s.io
-
-      rbac-temporal-dciappstates.yaml: |
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: Role
-        metadata:
-          name: temporal-dciappstates-role
-          namespace: dci
-        rules:
-        - apiGroups:
-          - example.com
-          resources:
-          - dciappstates
-          verbs:
-          - create
-          - get
-          - list
-          - patch
-          - update
-          - watch
-        - apiGroups:
-          - example.com
-          resources:
-          - dciappstates/status
-          verbs:
-          - get
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: RoleBinding
-        metadata:
-          name: temporal-dciappstates-rolebinding
-          namespace: dci
-        subjects:
-        - kind: ServiceAccount
-          name: default
-          namespace: temporal
-        roleRef:
-          kind: Role
-          name: temporal-dciappstates-role
-          apiGroup: rbac.authorization.k8s.io
-
-      rbac-temporal-client.yaml: |
-        apiVersion: v1
-        kind: ServiceAccount
-        metadata:
-          name: temporal-client
-          namespace: temporal
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: Role
-        metadata:
-          name: temporal-client-role
-          namespace: temporal
-        rules:
-        # Read the owning Pod to resolve the parent Job for Event attribution.
-        - apiGroups:
-          - ""
-          resources:
-          - pods
-          verbs:
-          - get
-        # Emit Kubernetes Events describing workflow start success/failure.
-        - apiGroups:
-          - ""
-          resources:
-          - events
-          verbs:
-          - create
-          - patch
-        ---
-        apiVersion: rbac.authorization.k8s.io/v1
-        kind: RoleBinding
-        metadata:
-          name: temporal-client-rolebinding
-          namespace: temporal
-        subjects:
-        - kind: ServiceAccount
-          name: temporal-client
-          namespace: temporal
-        roleRef:
-          kind: Role
-          name: temporal-client-role
-          apiGroup: rbac.authorization.k8s.io
-
-      k8s-workflow-patch.yaml: |
-        apiVersion: apps/v1
-        kind: Deployment
-        metadata:
-          name: temporal-workflow
-          namespace: temporal
-        spec:
-          replicas: 3
-          strategy:
-            type: RollingUpdate
-            rollingUpdate:
-              maxUnavailable: 1
-              maxSurge: 0
-          selector:
-            matchLabels:
-              app: temporal-workflow
-          template:
-            metadata:
-              labels:
-                app: temporal-workflow
-            spec:
-              affinity:
-                podAntiAffinity:
-                  requiredDuringSchedulingIgnoredDuringExecution:
-                    - labelSelector:
-                        matchExpressions:
-                          - key: app
-                            operator: In
-                            values: ["temporal-workflow"]
-                      topologyKey: "kubernetes.io/hostname"
-              tolerations:
-              - key: "node-role.kubernetes.io/control-plane"
-                operator: "Exists"
-                effect: "NoSchedule"
-              nodeSelector:
-                node-role.kubernetes.io/control-plane: ""
-              containers:
-              - name: worker
-                image: '${KUBE_VIP_IP_ADDRESS}:30003/offerings/temporal-workflow:${CUSTOM_IMAGE_TAG}'
-                imagePullPolicy: IfNotPresent
-                env:
-                - name: TEMPORAL_NAMESPACE
-                  value: default
-                - name: TEMPORAL_ADDRESS
-                  value: temporal-stack-frontend.temporal.svc.cluster.local:7233
-                - name: PROMETHEUS_URL
-                  value: "http://para-redundancy-prometheuses-service.prometheus.svc.cluster.local:9090"
-                - name: CPU_UTIL_RANGE
-                  value: "5m"
-                - name: RESOURCE_API_VERSION
-                  value: "${API_VERSION}"
-                - name: HISTORY_EVENT_THRESHOLD
-                  value: "10000"
-
-      shared-count-config.yaml: |
-        apiVersion: v1
-        kind: ConfigMap
-        metadata:
-          name: shard-config
-          namespace: temporal
-        data:
-          SHARD_COUNT: "3"
-
-      k8s-client-patch.yaml: |
-        apiVersion: batch/v1
-        kind: Job
-        metadata:
-          name: temporal-client
-          namespace: temporal
-        spec:
-          backoffLimit: 6
-          template:
-            spec:
-              restartPolicy: Never
-              serviceAccountName: temporal-client
-              tolerations:
-              - key: "node-role.kubernetes.io/control-plane"
-                operator: "Exists"
-                effect: "NoSchedule"
-              nodeSelector:
-                node-role.kubernetes.io/control-plane: ""
-              containers:
-                - name: client
-                  image: '${KUBE_VIP_IP_ADDRESS}:30003/offerings/temporal-client:${CUSTOM_IMAGE_TAG}'
-                  imagePullPolicy: IfNotPresent
-                  env:
-                    - name: TEMPORAL_NAMESPACE
-                      value: default
-                    - name: TEMPORAL_ADDRESS
-                      value: temporal-stack-frontend.temporal.svc.cluster.local:7233
-                    - name: SHARD_COUNT
-                      valueFrom:
-                        configMapKeyRef:
-                          name: shard-config
-                          key: SHARD_COUNT
-                          optional: true
-                    - name: MAX_START_ATTEMPTS
-                      value: "5"
-                    - name: START_TIMEOUT
-                      value: "120s"
-                    - name: POD_NAME
-                      valueFrom:
-                        fieldRef:
-                          fieldPath: metadata.name
-                    - name: POD_NAMESPACE
-                      valueFrom:
-                        fieldRef:
-                          fieldPath: metadata.namespace
-
-      k8s-signal-gateway-patch.yaml: |
-        apiVersion: apps/v1
-        kind: Deployment
-        metadata:
-          name: temporal-gateway
-          namespace: temporal
-        spec:
-          replicas: 3
-          strategy:
-            type: RollingUpdate
-            rollingUpdate:
-              maxUnavailable: 1
-              maxSurge: 0
-          selector:
-            matchLabels:
-              app: temporal-gateway
-          template:
-            metadata:
-              labels:
-                app: temporal-gateway
-            spec:
-              affinity:
-                podAntiAffinity:
-                  requiredDuringSchedulingIgnoredDuringExecution:
-                    - labelSelector:
-                        matchExpressions:
-                          - key: app
-                            operator: In
-                            values: ["temporal-gateway"]
-                      topologyKey: "kubernetes.io/hostname"
-              tolerations:
-              - key: "node-role.kubernetes.io/control-plane"
-                operator: "Exists"
-                effect: "NoSchedule"
-              nodeSelector:
-                node-role.kubernetes.io/control-plane: ""
-              containers:
-              - name: worker
-                image: '${KUBE_VIP_IP_ADDRESS}:30003/offerings/temporal-gateway:${CUSTOM_IMAGE_TAG}'
-                imagePullPolicy: IfNotPresent
-                ports:
-                - containerPort: 8080
-                env:
-                - name: TEMPORAL_NAMESPACE
-                  value: default
-                - name: TEMPORAL_ADDRESS
-                  value: temporal-stack-frontend.temporal.svc.cluster.local:7233
-                - name: SHARD_COUNT
-                  valueFrom:
-                    configMapKeyRef:
-                      name: shard-config
-                      key: SHARD_COUNT
-                      optional: true
-                - name: MAX_SIGNAL_BUF_SIZE
-                  value: "600"
-                - name: WORKFLOW_HEALTH_CHECK_INTERVAL_SEC
-                  value: "300"
-        ---
-        apiVersion: v1
-        kind: Service
-        metadata:
-          name: temporal-gateway
-          namespace: temporal
-        spec:
-          selector:
-            app: temporal-gateway
-          ports:
-            - protocol: TCP
-              port: 8080
-              targetPort: 8080
-          type: ClusterIP
+    data: 
+      temporal-stack-values.yaml: |
+        nameOverride: ""
+        fullnameOverride: ""
+        # Chart debug mode
+        # (eg. disable helm hook delete policy)
+        debug: false
+        imagePullSecrets: []
+        # Custom Service account management
+        serviceAccount:
+          # Whether to create service account or not
+          create: false
+          # Name of the service account.
+          # Uses `name` if set.
+          # If `create: true` defaults to temporal.fullname, otherwise uses the namespace's default serviceAccount.
+          name:
+          # extraAnnotations would let users add additional annotations
+          extraAnnotations:
+        additionalAnnotations: {}
+        additionalLabels: {}
+        # Array of extra K8s manifests to deploy
+        extraObjects: []
+        server:
+          enabled: true
+          image:
+            repository: docker.io/temporalio/server
+            tag: 1.32.2
+            pullPolicy: IfNotPresent
+          # Global default settings (can be overridden per service)
+          replicaCount: 3
+          # readinessProbe: {}
+          # A value replaces the built-in tcpSocket probe whole.
+          # livenessProbe: {}
+          metrics:
+            # Annotate pods and services directly with the following Prometheus annotations.
+            # prometheus.io/job
+            # prometheus.io/port
+            # prometheus.io/scheme
+            # prometheus.io/scrape
+            annotations:
+              enabled: true
+            # Enable Prometheus ServiceMonitor
+            # Use this if you installed the Prometheus Operator (https://github.com/coreos/prometheus-operator).
+            serviceMonitor:
+              enabled: true
+              interval: 30s
+              # Set additional lables to all the ServiceMonitor resources
+              additionalLabels:
+                release: prometheus
+              #  label1: value1
+              #  label2: value2
+              # Set Prometheus metric_relabel_configs via ServiceMonitor
+              # Use metricRelabelings to adjust metric and label names as needed
+              metricRelabelings: []
+              # - action: replace
+              #   sourceLabels:
+              #   - exported_namespace
+              #   targetLabel: temporal_namespace
+              # - action: replace
+              #   regex: service_errors_(.+)
+              #   replacement: ${1}
+              #   sourceLabels:
+              #   - __name__
+              #   targetLabel: temporal_error_kind
+              # - action: replace
+              #   regex: service_errors_.+
+              #   replacement: temporal_service_errors
+              #   sourceLabels:
+              #   - __name__
+              #   targetLabel: __name__
+          deploymentLabels: {}
+          deploymentAnnotations: {}
+          deploymentStrategy: {}
+          podAnnotations: {}
+          podLabels: {}
+          secretLabels: {}
+          secretAnnotations: {}
+          resources: {}
+          # We usually recommend not to specify default resources and to leave this as a conscious
+          # choice for the user. This also increases chances charts run on environments with little
+          # resources, such as Minikube. If you do want to specify resources, uncomment the following
+          # lines, adjust them as necessary, and remove the curly braces after 'resources:'.
+          # limits:
+          #  cpu: 100m
+          #  memory: 128Mi
+          # requests:
+          #  cpu: 100m
+          #  memory: 128Mi
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+          - key: "node-role.kubernetes.io/control-plane"
+            operator: "Exists"
+            effect: "NoSchedule"
+          affinity: {}
+          # Default scheduling values for all server services. Each service can override these below.
+          schedulerName: ""
+          runtimeClassName: ""
+          priorityClassName: ""
+          minReadySeconds: 0
+          terminationGracePeriodSeconds: null
+          additionalVolumes:
+            - name: elasticsearch-ca
+              secret:
+                secretName: temporal-elasticsearch-es-http-certs-public
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+          additionalVolumeMounts:
+            - name: elasticsearch-ca
+              mountPath: /etc/temporal/elasticsearch
+              readOnly: true
+          additionalEnv: []
+          additionalEnvSecretName: ""
+          additionalEnvConfigMapName: ""
+          # Wire TLS for the Temporal server without hand-writing volumes, mounts and
+          # config.tls. Point each section at an existing kubernetes.io/tls secret
+          # (tls.crt + tls.key, plus ca.crt for verification). The secret can come from
+          # cert-manager, external-secrets, or be created by hand; the chart does not
+          # create it. Enabling a section mounts the secret and generates the matching
+          # `server.config.tls` block. Anything you set under `server.config.tls` is
+          # deep-merged on top, so individual fields remain overridable.
+          tls:
+            internode:
+              enabled: false
+              # Existing secret with tls.crt, tls.key and ca.crt for internode traffic.
+              secretName: ""
+              # Where the secret is mounted in the server containers.
+              mountPath: /etc/temporal/tls/internode
+              # Require and verify client certificates on internode connections.
+              requireClientAuth: true
+              # DNS name clients expect in the server certificate (a SAN on the cert).
+              # Host verification is always on for internode, so this is required when
+              # internode.enabled is true.
+              serverName: ""
+            frontend:
+              enabled: false
+              secretName: ""
+              mountPath: /etc/temporal/tls/frontend
+              # Require and verify client certificates on frontend connections (mutual
+              # TLS). The chart's own CLI pods (admintools, namespace job, health check)
+              # and the Web UI present a client certificate automatically; the internal
+              # server components present the internode certificate, so enable
+              # server.tls.internode and issue every certificate from a CA the frontend
+              # trusts when turning this on.
+              requireClientAuth: false
+              # DNS name clients expect in the frontend certificate (a SAN on the cert).
+              # Required when frontend.enabled is true.
+              serverName: ""
+          # for sidecar containers, add containers here with restartPolicy: Always
+          additionalInitContainers: []
+          # publicClientHostPort: "temporal-frontend.example.svc:7233"
+          securityContext:
+            fsGroup: 1000
+            runAsUser: 1000
+          versionCheckDisabled: true
+          config:
+            logLevel: "debug,info"
+            # Define your TLS configuration here. See https://docs.temporal.io/references/configuration#tls
+            # for configuration options. For most setups prefer the `server.tls` stanza
+            # above, which mounts the certificates and generates this block for you; use
+            # this only for advanced fields or to override what `server.tls` generates.
+            # If you configure TLS here directly you must also use
+            # `server.additionalVolumeMounts` and `server.additionalVolumes` to mount the
+            # certificates to the paths you reference below.
+            # tls:
+            #   internode:
+            #     server:
+            #       certFile: /path/to/internode/cert/file
+            #       keyFile: /path/to/internode/key/file
+            #       requireClientAuth: true
+            #       clientCaFiles:
+            #         - /path/to/internode/serverCa
+            #     client:
+            #       serverName: dnsSanInInternodeCertificate
+            #       rootCaFiles:
+            #         - /path/to/internode/serverCa
+            #   frontend:
+            #     server:
+            #       certFile: /path/to/frontend/cert/file
+            #       keyFile: /path/to/frontend/key/file
+            #       requireClientAuth: true
+            #       clientCaFiles:
+            #         - /path/to/internode/serverCa
+            #         - /path/to/sdkClientPool1/ca
+            #         - /path/to/sdkClientPool2/ca
+            #     client:
+            #       serverName: dnsSanInFrontendCertificate
+            #       rootCaFiles:
+            #         - /path/to/frontend/serverCa
+            # Define your Authorizer and ClaimMapper configuration here. See https://docs.temporal.io/self-hosted-guide/security#authorization
+            # authorization:
+            #   jwtKeyProvider:
+            #     keySourceURIs:
+            #       - http://localhost:/jwks.json
+            #     refreshInterval: 1m
+            #   permissionsClaimName: permissions
+            #   authorizer: default
+            #   claimMapper: default
+            persistence:
+              defaultStore: default
+              visibilityStore: visibility
+              # Important: numHistoryShards cannot be changed after the initial deployment.
+              numHistoryShards: 512
+              # Persistence configuration follows the raw Temporal server config format.
+              # Driver is determined by which top-level key is present (cassandra vs sql).
+              # Helm-specific fields (existingSecret, secretKey, createDatabase, manageSchema, defaultDb) are stripped before rendering to server config.
+              datastores:
+                default:
+                  # Cassandra managed by K8ssandra Operator
+                  cassandra:
+                    hosts: "temporal-cassandra-dc1-all-pods-service"
+                    port: 9042
+                    keyspace: "temporal"
+                    datacenter: "dc1"
+                    user: "temporal-cassandra-superuser"
+                    existingSecret: temporal-cassandra-superuser
+                    secretKey: ******
+                    replicationFactor: 3
+                    consistency:
+                      default:
+                        consistency: "local_quorum"
+                        serialConsistency: "local_serial"
+                visibility:
+                  elasticsearch:
+                    version: "v8"
+                    url:
+                      scheme: https
+                      host: "temporal-elasticsearch-es-http.temporal.svc:9200"
+                    username: "elastic"
+                    existingSecret: temporal-elasticsearch-es-elastic-user
+                    secretKey: elastic
+                    logLevel: "error"
+                    indices:
+                      visibility: "temporal_visibility_v1_dev"
+                    tls:
+                      enabled: true
+                      caFile: /etc/temporal/elasticsearch/ca.crt
+                      serverName: temporal-elasticsearch-es-http.temporal.svc
+                      enableHostVerification: true
+            metrics:
+              # Additional tags to be added to Prometheus metrics
+              tags: {}
+              # ... All other fields from https://github.com/temporalio/temporal/blob/main/common/metrics/config.go
+              # excludeTags: {}
+              # prefix: ""
+              # etc.
+              prometheus:
+                timerType: histogram
+                listenAddress: "0.0.0.0:9090"
+            namespaces:
+              # Enable this to create namespaces
+              create: true
+              # The namespace-setup job is a one-off admin tools invocation. Like the
+              # admin tools (see admintools.useExternalFrontend) it connects to the
+              # internal-frontend when that is enabled, which grants admin without an
+              # external Authorizer. Set this to true to route it through the external
+              # frontend instead (e.g. when the frontend has an Authorizer and you can
+              # authenticate the job rather than relying on the internal-frontend bypass).
+              useExternalFrontend: false
+              # Use Helm hooks to ensure namespace creation runs as a post-install/post-upgrade step,
+              # after the frontend is created, and is cleaned up automatically on the next release.
+              # Set to false if using Flux, Rancher or Terraform.
+              useHelmHooks: false
+              namespace:
+                - name: default
+                  retention: 1d
+          frontend:
+            enabled: true
+            image: {}
+            replicaCount: 3
+            service:
+              # Evaluated as template
+              annotations: {}
+              type: ClusterIP
+              port: 7233
+              appProtocol: tcp
+              membershipPort: 6933
+              membershipAppProtocol: tcp
+              httpPort: 7243
+              httpAppProtocol: http
+            # Defaults to a tcpSocket probe; uncomment below for a gRPC probe.
+            # gRPC probes don't yet support TLS (kubernetes/enhancements#4939), so opt in only when TLS is off.
+            readinessProbe: {}
+            livenessProbe: {}
+            # readinessProbe:
+            #   grpc:
+            #     port: 7233
+            #     service: temporal.api.workflowservice.v1.WorkflowService
+            ingress:
+              enabled: false
+              # className:
+              annotations: {}
+              # kubernetes.io/ingress.class: traefik
+              # ingress.kubernetes.io/ssl-redirect: "false"
+              # traefik.frontend.rule.type: PathPrefix
+              hosts:
+                - "/"
+                # - "domain.com/xyz"
+                # - "domain.com"
+              tls: []
+              #  - secretName: chart-example-tls
+              #    hosts:
+              #      - chart-example.local
+            metrics:
+              annotations:
+                enabled: true
+              serviceMonitor: {}
+              # enabled: false
+              prometheus: {}
+              # timerType: histogram
+            deploymentLabels: {}
+            deploymentAnnotations: {}
+            deploymentStrategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxSurge: 0
+                maxUnavailable: 1
+            podAnnotations: {}
+            podLabels: {}
+            serviceLabels: {}
+            resources: {}
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: frontend
+                      app.kubernetes.io/name: temporal
+                  topologyKey: kubernetes.io/hostname
+            additionalEnv: []
+            containerSecurityContext:
+              privileged: true
+            topologySpreadConstraints: []
+            schedulerName: ""
+            runtimeClassName: ""
+            priorityClassName: ""
+            podDisruptionBudget: {}
+            serviceAccount: {}
+            # serviceAccount:
+            #   create: false
+            #   name: "frontend-service-account"
+            #   extraAnnotations: {}
+          internal-frontend:
+            # Enable this to create internal-frontend
+            enabled: false
+            image: {}
+            service:
+              # Evaluated as template
+              annotations: {}
+              type: ClusterIP
+              port: 7236
+              appProtocol: tcp
+              membershipPort: 6936
+              membershipAppProtocol: tcp
+              httpPort: 7246
+              httpAppProtocol: http
+            # Defaults to a tcpSocket probe; uncomment below for a gRPC probe.
+            # gRPC probes don't yet support TLS (kubernetes/enhancements#4939), so opt in only when TLS is off.
+            readinessProbe: {}
+            livenessProbe: {}
+            # readinessProbe:
+            #   grpc:
+            #     port: 7236
+            #     service: temporal.api.workflowservice.v1.WorkflowService
+            metrics:
+              annotations:
+                enabled: true
+              serviceMonitor: {}
+              # enabled: false
+              prometheus: {}
+              # timerType: histogram
+            deploymentLabels: {}
+            deploymentAnnotations: {}
+            deploymentStrategy: {}
+            podAnnotations: {}
+            podLabels: {}
+            serviceLabels: {}
+            resources: {}
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+            affinity: {}
+            additionalEnv: []
+            containerSecurityContext:
+              privileged: true
+            topologySpreadConstraints: []
+            schedulerName: ""
+            runtimeClassName: ""
+            priorityClassName: ""
+            podDisruptionBudget: {}
+            serviceAccount: {}
+          history:
+            enabled: true
+            image: {}
+            replicaCount: 3
+            service:
+              # type: ClusterIP
+              port: 7234
+              appProtocol: tcp
+              membershipPort: 6934
+              membershipAppProtocol: tcp
+            readinessProbe: {}
+            livenessProbe: {}
+            metrics:
+              annotations:
+                enabled: true
+              serviceMonitor: {}
+              # enabled: false
+              prometheus: {}
+              # timerType: histogram
+            deploymentLabels: {}
+            deploymentAnnotations: {}
+            deploymentStrategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxSurge: 0
+                maxUnavailable: 1
+            podAnnotations: {}
+            podLabels: {}
+            serviceLabels: {}
+            resources: {}
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: history
+                      app.kubernetes.io/name: temporal
+                  topologyKey: kubernetes.io/hostname
+            additionalEnv: []
+            containerSecurityContext:
+              privileged: true
+            topologySpreadConstraints: []
+            schedulerName: ""
+            runtimeClassName: ""
+            priorityClassName: ""
+            podDisruptionBudget: {}
+            serviceAccount: {}
+          matching:
+            enabled: true
+            image: {}
+            replicaCount: 3
+            service:
+              # type: ClusterIP
+              port: 7235
+              appProtocol: tcp
+              membershipPort: 6935
+              membershipAppProtocol: tcp
+            readinessProbe: {}
+            livenessProbe: {}
+            metrics:
+              annotations:
+                enabled: false
+              serviceMonitor: {}
+              # enabled: false
+              prometheus: {}
+              # timerType: histogram
+            deploymentLabels: {}
+            deploymentAnnotations: {}
+            deploymentStrategy:
+              type: RollingUpdate
+              rollingUpdate:
+                maxSurge: 0
+                maxUnavailable: 1
+            podAnnotations: {}
+            podLabels: {}
+            serviceLabels: {}
+            resources: {}
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/component: matching
+                      app.kubernetes.io/name: temporal
+                  topologyKey: kubernetes.io/hostname
+            additionalEnv: []
+            containerSecurityContext:
+              privileged: true
+            topologySpreadConstraints: []
+            schedulerName: ""
+            runtimeClassName: ""
+            priorityClassName: ""
+            podDisruptionBudget: {}
+            serviceAccount: {}
+          worker:
+            enabled: true
+            image: {}
+            replicaCount: 1
+            service:
+              # type: ClusterIP
+              port: 7239
+              appProtocol: tcp
+              membershipPort: 6939
+              membershipAppProtocol: tcp
+            readinessProbe: {}
+            livenessProbe: {}
+            metrics:
+              annotations:
+                enabled: true
+              serviceMonitor: {}
+              # enabled: false
+              prometheus: {}
+              # timerType: histogram
+            deploymentLabels: {}
+            deploymentAnnotations: {}
+            deploymentStrategy: {}
+            podAnnotations: {}
+            podLabels: {}
+            serviceLabels: {}
+            resources: {}
+            nodeSelector:
+              node-role.kubernetes.io/control-plane: ""
+            tolerations:
+            - key: "node-role.kubernetes.io/control-plane"
+              operator: "Exists"
+              effect: "NoSchedule"
+            affinity: {}
+            additionalEnv: []
+            containerSecurityContext:
+              privileged: true
+            topologySpreadConstraints: []
+            schedulerName: ""
+            runtimeClassName: ""
+            priorityClassName: ""
+            podDisruptionBudget: {}
+            serviceAccount: {}
+        admintools:
+          enabled: true
+          # By default the admin tools connect to the internal-frontend when it is
+          # enabled, which grants admin access without an external Authorizer. Set this
+          # to true to connect through the external frontend instead (e.g. when the
+          # frontend has an Authorizer and you supply credentials via additionalEnv). If
+          # server TLS is enabled the chart mounts the matching certificate (internode
+          # for the internal-frontend, frontend for the external frontend) and sets the
+          # TEMPORAL_TLS_* env; this is skipped when a custom temporalAddress is set.
+          useExternalFrontend: false
+          image:
+            repository: docker.io/temporalio/admin-tools
+            tag: "1.32.2"
+            pullPolicy: IfNotPresent
+          service:
+            type: ClusterIP
+            port: 22
+            annotations: {}
+          deploymentLabels: {}
+          deploymentAnnotations: {}
+          deploymentStrategy: {}
+          podLabels: {}
+          podAnnotations: {}
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+          - key: "node-role.kubernetes.io/control-plane"
+            operator: "Exists"
+            effect: "NoSchedule"
+          affinity: {}
+          schedulerName: ""
+          runtimeClassName: ""
+          priorityClassName: ""
+          additionalVolumes:
+            - name: elasticsearch-ca
+              secret:
+                secretName: temporal-elasticsearch-es-http-certs-public
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+          additionalVolumeMounts:
+            - name: elasticsearch-ca
+              mountPath: /etc/temporal/elasticsearch
+              readOnly: true
+          additionalEnv: []
+          additionalEnvSecretName: ""
+          additionalEnvConfigMapName: ""
+          # temporalAddress: "localhost:7233"
+          # for sidecar containers, add containers here with restartPolicy: Always
+          additionalInitContainers: []
+          resources: {}
+          containerSecurityContext:
+            privileged: true
+          securityContext: {}
+          minReadySeconds: 0
+          podDisruptionBudget: {}
+          serviceAccount: {}
+        web:
+          # additionalInitContainers: []
+          enabled: true
+          replicaCount: 1
+          image:
+            repository: docker.io/temporalio/ui
+            tag: 2.58.1
+            pullPolicy: IfNotPresent
+          service:
+            # set type to NodePort if access to web needs access from outside the cluster
+            # for more info see https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types
+            type: ClusterIP
+            # The below clusterIP setting can be set to "None" to make the temporal-web service headless.
+            # Note that this requires the web.service.type to be the default ClusterIP value.
+            # clusterIP:
+            port: 8080
+            appProtocol: http
+            annotations: {}
+            # loadBalancerIP:
+          # Override the address the UI uses to connect to the Temporal frontend.
+          # Defaults to <fullname>-frontend.<namespace>.svc:<server.frontend.service.port>.
+          # Useful when running a proxy sidecar that intercepts gRPC traffic.
+          # temporalAddress: "localhost:7233"
+          readinessProbe:
+            initialDelaySeconds: 10
+            httpGet:
+              path: /healthz
+              port: http
+          ingress:
+            enabled: false
+            # className:
+            annotations: {}
+            # kubernetes.io/ingress.class: traefik
+            # ingress.kubernetes.io/ssl-redirect: "false"
+            # traefik.frontend.rule.type: PathPrefix
+            hosts:
+              - "/"
+              # - "domain.com/xyz"
+              # - "domain.com"
+            tls: []
+            #  - secretName: chart-example-tls
+            #    hosts:
+            #      - chart-example.local
+          deploymentLabels: {}
+          deploymentAnnotations: {}
+          deploymentStrategy: {}
+          podAnnotations: {}
+          podLabels: {}
+          resources: {}
+          # We usually recommend not to specify default resources and to leave this as a conscious
+          # choice for the user. This also increases chances charts run on environments with little
+          # resources, such as Minikube. If you do want to specify resources, uncomment the following
+          # lines, adjust them as necessary, and remove the curly braces after 'resources:'.
+          # limits:
+          #  cpu: 100m
+          #  memory: 128Mi
+          # requests:
+          #  cpu: 100m
+          #  memory: 128Mi
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+          - key: "node-role.kubernetes.io/control-plane"
+            operator: "Exists"
+            effect: "NoSchedule"
+          affinity: {}
+          additionalVolumes: []
+          additionalVolumeMounts: []
+          # Wire TLS for the connection from the Web UI to the frontend. Point at an
+          # existing kubernetes.io/tls secret; the chart mounts it and sets the
+          # TEMPORAL_TLS_* environment variables. The secret needs ca.crt to verify the
+          # frontend, plus tls.crt + tls.key when the frontend requires client
+          # certificates (server.tls.frontend.requireClientAuth: true).
+          tls:
+            enabled: false
+            secretName: ""
+            mountPath: /etc/temporal/tls
+            # DNS name expected in the frontend server certificate. Required when
+            # enableHostVerification is true.
+            serverName: ""
+            # Verify the frontend certificate against serverName.
+            enableHostVerification: false
+          # Adjust Web UI config with environment variables:
+          # https://docs.temporal.io/references/web-ui-environment-variables
+          additionalEnv: []
+          additionalEnvSecretName: ""
+          additionalEnvConfigMapName: ""
+          containerSecurityContext: {}
+          securityContext: {}
+          topologySpreadConstraints: []
+          schedulerName: ""
+          runtimeClassName: ""
+          priorityClassName: ""
+          minReadySeconds: 0
+          podDisruptionBudget: {}
+          serviceAccount: {}
+        schema:
+          # Use Helm hooks to ensure schema setup completes before server pods start.
+          # Set to false if using Flux, Rancher or Terraform.
+          useHelmHooks: false
+          backoffLimit: 100
+          activeDeadlineSeconds: null
+          ttlSecondsAfterFinished: 86400
+          jobAnnotations: {}
+          podAnnotations: {}
+          podLabels: {}
+          resources: {}
+          containerSecurityContext:
+            privileged: true
+          securityContext: {}
+          serviceAccount: {}
+        shims:
+          # Enable compatibility with Temporal 1.29 images. Set to true if using Temporal 1.29.
+          dockerize: false
+          # Enable compatibility with Temporal 1.29 images. Set to true if using Temporal 1.29.
+          elasticsearchTool: false
+        test:
+          podAnnotations: {}
+          podLabels: {}
+          securityContext: {}
+          containerSecurityContext: {}
+          resources: {}
+          nodeSelector: {}
+          tolerations: []
+          affinity: {}
+          serviceAccount: {}
 
       install_temporal.sh: |
         #!/bin/bash
@@ -333,101 +859,45 @@ data:
 
         log INFO "Start install_temporal.sh"
 
-        # 1) apply ClusterRole and ClusterRoleBinding
-        kubectl apply -f /script/temporal_cluter_role.yaml
-        kubectl apply -f /script/temporal_cluter_role_binding.yaml
-
-        # 2) wait for temporal componets Ready
-
-        TIMEOUT=600s
-        
-        # 1. temporal-stack-cassandra-0, elasticsearch-master-0 
-        # (No initContainer processing; startup begins immediately. No specific order required between these.)
+        # 1. Wait for Cassandra and Elasticsearch ready
         log INFO "Waiting for Temporal statefulsets to become Ready..."
         STATEFULSETS=(
-        elasticsearch-master
-        temporal-stack-cassandra
+        temporal-elasticsearch-es-default
+        temporal-cassandra-dc1-rack1-sts
         )
 
         for STATEFULSET in "${STATEFULSETS[@]}"; do
           log INFO "Waiting for statefulset/$STATEFULSET rollout..."
-          kubectl rollout status statefulset/$STATEFULSET \
-          -n temporal \
-          --timeout=$TIMEOUT
+          while true; do
+            if ! DESIRED=$(kubectl get statefulset $STATEFULSET -n temporal -o jsonpath='{.spec.replicas}'); then
+              sleep 60
+              continue
+            fi
+            
+            if ! READY=$(kubectl get statefulset $STATEFULSET -n temporal -o jsonpath='{.status.readyReplicas}'); then
+                sleep 60
+                continue
+            fi
+            
+            if [ -n "$DESIRED" ] && [ "$READY" = "$DESIRED" ]; then
+                log INFO "statefulset/$STATEFULSET is created"
+                break
+            fi
+            
+            log WARN "statefulset/$STATEFULSET is not ready. Retry..."
+            sleep 60
+          done
         done
         log INFO "All Temporal statefulset are ready."
 
-        # 2.temporal-stack-schema 
-        # (Has an initContainer. Processing succeeds once #1 completes startup.)
-        log INFO "Waiting for Temporal schema job to Complete..."
-        kubectl wait \
-        --for=condition=complete \
-        job/temporal-stack-schema-1 \
-        -n temporal \
-        --timeout=$TIMEOUT
-        log INFO "Temporal schema job completed."
+        # 2. Install temporal-stack
+        log INFO "Start temporal-stack install."
 
-        # 3. temporal-stack-frontend, temporal-stack-history, temporal-stack-matching, temporal-stack-worker 
-        # (Have initContainers. They wait for the processing results from #2. There is no specific order among these.)
-        log INFO "Waiting for Temporal deployments to become Ready..."
-        DEPLOYMENTS=(
-        temporal-stack-admintools
-        temporal-stack-frontend
-        temporal-stack-history
-        temporal-stack-matching
-        temporal-stack-web
-        temporal-stack-worker
-        )
+        helm repo add temporal https://go.temporal.io/helm-charts/
+        helm repo update
+        helm upgrade --install temporal-stack temporal/temporal -n temporal --version 1.8.0 -f /script/temporal-stack-values.yaml
         
-        for DEPLOY in "${DEPLOYMENTS[@]}"; do
-          log INFO "Waiting for deployment/$DEPLOY rollout..."
-          kubectl rollout status deployment/$DEPLOY \
-          -n temporal \
-          --timeout=$TIMEOUT
-        done
-        log INFO "All Temporal deployments are ready."
-
-        log INFO "All Temporal components are ready."
-
-        # 3) apply rbac for temporal-client
-        kubectl apply -f /script/rbac-temporal-client.yaml
-
-        # 4) apply workflow
-        export KUBE_VIP_IP_ADDRESS=`kubectl get pods -n kube-system | grep kube-vip | awk '{print $1}' | head -n 1 | xargs -I {} kubectl get pod {} -n kube-system -o jsonpath='{.spec.containers[0].env[?(@.name=="vip_address")].value}'`
-        export API_VERSION=$(kubectl api-resources | grep "resourceclaims " | awk '{print $2}' | awk -F'/' '{print $NF}')
-        envsubst < /script/k8s-workflow-patch.yaml > /work/k8s-workflow.yaml
-
-        kubectl apply -f /script/rbac-temporal-dciappstates.yaml
-        kubectl apply -f /work/k8s-workflow.yaml
-
-        log INFO "Waiting for deployment/temporal-workflow rollout..."
-        kubectl rollout status deployment/temporal-workflow \
-        -n temporal \
-        --timeout=$TIMEOUT
-        log INFO "temporal-workflow are ready."
-
-        # 5) apply client and signal-gateway
-        envsubst < /script/k8s-client-patch.yaml > /work/k8s-client.yaml
-        envsubst < /script/k8s-signal-gateway-patch.yaml > /work/k8s-signal-gateway.yaml
-
-        kubectl apply -f /script/shared-count-config.yaml
-        kubectl apply -f /work/k8s-client.yaml
-
-        log INFO "Waiting for temporal-client job to Complete..."
-        kubectl wait \
-        --for=condition=complete \
-        job/temporal-client \
-        -n temporal \
-        --timeout=$TIMEOUT
-        log INFO "temporal-client job completed."
-
-        kubectl apply -f /work/k8s-signal-gateway.yaml
-
-        log INFO "Waiting for deployment/temporal-gateway rollout..."
-        kubectl rollout status deployment/temporal-gateway  \
-        -n temporal \
-        --timeout=$TIMEOUT
-        log INFO "temporal-gateway are ready."
+        log INFO "Finish temporal-stack install."
 
         log INFO "Finish install_temporal.sh"
 
@@ -449,41 +919,19 @@ data:
               effect: "NoSchedule"
           containers:
           - name: temporal-setup-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/script/install_temporal.sh"]
             volumeMounts:
               - name: script-volume
                 mountPath: /script
-              - name: patch-work
-                mountPath: /work
           restartPolicy: Never
           volumes:
             - name: script-volume
               configMap:
                 name: temporal-config
                 items:
-                  - key: temporal_cluter_role.yaml
-                    path: temporal_cluter_role.yaml
-                    mode: 0600
-                  - key: temporal_cluter_role_binding.yaml
-                    path: temporal_cluter_role_binding.yaml
-                    mode: 0600
-                  - key: rbac-temporal-dciappstates.yaml
-                    path: rbac-temporal-dciappstates.yaml
-                    mode: 0600
-                  - key: rbac-temporal-client.yaml
-                    path: rbac-temporal-client.yaml
-                  - key: k8s-workflow-patch.yaml
-                    path: k8s-workflow-patch.yaml
-                    mode: 0600
-                  - key: shared-count-config.yaml
-                    path: shared-count-config.yaml
-                    mode: 0600
-                  - key: k8s-client-patch.yaml
-                    path: k8s-client-patch.yaml
-                    mode: 0600
-                  - key: k8s-signal-gateway-patch.yaml
-                    path: k8s-signal-gateway-patch.yaml
+                  - key: temporal-stack-values.yaml
+                    path: temporal-stack-values.yaml
                     mode: 0600
                   - key: install_temporal.sh
                     path: install_temporal.sh

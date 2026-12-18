@@ -10,7 +10,7 @@ spec:
   repoURL: https://helm.ngc.nvidia.com/nvidia
   chartName: network-operator
   releaseName: network-operator
-  version: v26.4.1
+  version: v26.10.0
   namespace: nvidia-network-operator
   options:
     wait: true

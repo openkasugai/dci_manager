@@ -15,5 +15,5 @@ spec:
       kind: ConfigMap
     - name: argo-events-config
       kind: ConfigMap
-    - name: temporal-config
+    - name: temporal-proprietary-config
       kind: ConfigMap

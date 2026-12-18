@@ -46,7 +46,7 @@ data:
               effect: "NoSchedule"
           containers:
           - name: scale-controller-system-install-container
-            image: docker.io/alpine/k8s:1.36.2
+            image: docker.io/alpine/k8s:1.36.6
             command: ["/bin/sh","-c"]
             args: ["cat /etc/resolv.conf && \
               cd /work && \

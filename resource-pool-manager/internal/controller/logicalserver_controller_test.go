@@ -2065,6 +2065,84 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			result := r.evaluateHostRoleForVM(hostLS, vmLS)
 			Expect(result).To(Equal(hostCapabilityInsufficient))
 		})
+
+		DescribeTable("in single VM host mode",
+			func(hostRole, vmRole rpmv1.LogicalServerRoleType, expected hostCapabilityType) {
+				r := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+				r.SingleVMHostMode = true
+				hostLS := &rpmv1.LogicalServer{
+					Status: rpmv1.LogicalServerStatus{
+						AppliedSpec: &rpmv1.AppliedSpec{
+							Role: hostRole,
+						},
+					},
+				}
+				vmLS := &rpmv1.LogicalServer{
+					Spec: rpmv1.LogicalServerSpec{
+						Role: vmRole,
+					},
+				}
+				Expect(r.evaluateHostRoleForVM(hostLS, vmLS)).To(Equal(expected))
+			},
+			Entry("HostForVMControlPlane accepts ControlPlane VM",
+				rpmv1.RoleTypeHostForVMControlPlane, rpmv1.RoleTypeControlPlane, hostCapabilitySufficient),
+			Entry("HostForVMControlPlane accepts Worker VM",
+				rpmv1.RoleTypeHostForVMControlPlane, rpmv1.RoleTypeWorker, hostCapabilitySufficient),
+			Entry("HostForVMWorker accepts Worker VM",
+				rpmv1.RoleTypeHostForVMWorker, rpmv1.RoleTypeWorker, hostCapabilitySufficient),
+			Entry("HostForVMWorker accepts ControlPlane VM",
+				rpmv1.RoleTypeHostForVMWorker, rpmv1.RoleTypeControlPlane, hostCapabilitySufficient),
+			Entry("HostForVMControlPlane rejects Spare VM",
+				rpmv1.RoleTypeHostForVMControlPlane, rpmv1.RoleTypeSpare, hostCapabilityInsufficient),
+			Entry("non-host role rejects Worker VM",
+				rpmv1.RoleTypeWorker, rpmv1.RoleTypeWorker, hostCapabilityInsufficient),
+		)
+	})
+
+	Describe("createLogicalServerForHostForVM", func() {
+		BeforeEach(func() {
+			Expect(createTenantLogicalInfra(testCtx, k8sClient, "dcirpm", rpmv1.TenantLogicalInfraNameForVMHost)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(deleteTenantLogicalInfra(testCtx, k8sClient, "dcirpm", rpmv1.TenantLogicalInfraNameForVMHost)).To(Succeed())
+			})
+		})
+
+		DescribeTable("determines the role of the host LogicalServer",
+			func(singleVMHostMode bool, vmRole, expectedHostRole rpmv1.LogicalServerRoleType) {
+				r := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+				r.SingleVMHostMode = singleVMHostMode
+				vmLS := &rpmv1.LogicalServer{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "vm-for-host-role",
+						Namespace: "dcirpm",
+					},
+					Spec: rpmv1.LogicalServerSpec{
+						Role: vmRole,
+						ServerSpec: rpmv1.ServerSpec{
+							Type:       rpmv1.ReqServerTypeVM,
+							MinCPU:     ptr.To[int32](2),
+							MinMemory:  ptr.To[int32](4096),
+							MinStorage: ptr.To[int32](64),
+						},
+					},
+				}
+
+				hostLS, err := r.createLogicalServerForHostForVM(testCtx, vmLS)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() {
+					_ = k8sClient.Delete(testCtx, hostLS)
+				})
+				Expect(hostLS.Spec.Role).To(Equal(expectedHostRole))
+			},
+			Entry("ControlPlane VM creates HostForVMControlPlane",
+				false, rpmv1.RoleTypeControlPlane, rpmv1.RoleTypeHostForVMControlPlane),
+			Entry("Worker VM creates HostForVMWorker",
+				false, rpmv1.RoleTypeWorker, rpmv1.RoleTypeHostForVMWorker),
+			Entry("ControlPlane VM creates HostForVMControlPlane in single VM host mode",
+				true, rpmv1.RoleTypeControlPlane, rpmv1.RoleTypeHostForVMControlPlane),
+			Entry("Worker VM creates HostForVMWorker in single VM host mode",
+				true, rpmv1.RoleTypeWorker, rpmv1.RoleTypeHostForVMWorker),
+		)
 	})
 
 	Describe("sumVMResourcesAndCheckConflict", func() {
@@ -2195,6 +2273,59 @@ var _ = Describe("LogicalServer Controller - Unit tests", func() {
 			Expect(sumCPU).To(Equal(int32(2)))
 			Expect(sumMemory).To(Equal(int32(4096)))
 			Expect(sumStorage).To(Equal(int32(64)))
+		})
+
+		Context("when a control plane VM of the same cluster is already on the host", func() {
+			var hostLS, vmLS *rpmv1.LogicalServer
+
+			BeforeEach(func() {
+				hostLS = &rpmv1.LogicalServer{
+					ObjectMeta: metav1.ObjectMeta{
+						Annotations: map[string]string{
+							rpmv1.AnnotationKeyVms: `[{"logical-server":"dcirpm/missing-cp-vm","cluster":"tenant-ns/tli1"}]`,
+						},
+					},
+				}
+				vmLS = &rpmv1.LogicalServer{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "cp-vm-target",
+						Namespace: "dcirpm",
+					},
+					Spec: rpmv1.LogicalServerSpec{
+						Role: rpmv1.RoleTypeControlPlane,
+						TenantLogicalInfraRef: &corev1.ObjectReference{
+							Namespace: "tenant-ns",
+							Name:      "tli1",
+						},
+						ServerSpec: rpmv1.ServerSpec{
+							Type:       rpmv1.ReqServerTypeVM,
+							MinCPU:     ptr.To[int32](2),
+							MinMemory:  ptr.To[int32](4096),
+							MinStorage: ptr.To[int32](64),
+						},
+					},
+				}
+			})
+
+			It("returns conflict by default", func() {
+				r := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+
+				_, _, _, conflict, err := r.sumVMResourcesAndCheckConflict(testCtx, hostLS, vmLS)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(conflict).To(BeTrue())
+			})
+
+			It("does not return conflict when SingleVMHostMode is enabled", func() {
+				r := newLogicalServerReconcilerEnvtest(k8sClient, k8sClient.Scheme())
+				r.SingleVMHostMode = true
+
+				sumCPU, sumMemory, sumStorage, conflict, err := r.sumVMResourcesAndCheckConflict(testCtx, hostLS, vmLS)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(conflict).To(BeFalse())
+				Expect(sumCPU).To(Equal(int32(2)))
+				Expect(sumMemory).To(Equal(int32(4096)))
+				Expect(sumStorage).To(Equal(int32(64)))
+			})
 		})
 	})
 
